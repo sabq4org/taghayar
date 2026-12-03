@@ -1,0 +1,14 @@
+[
+  { "id": "okaz", "name": "عكاظ", "feed_url": "https://www.okaz.com.sa/rssFeed/0", "homepage": "https://www.okaz.com.sa" },
+  { "id": "alwatan", "name": "الوطن", "feed_url": "https://www.alwatan.com.sa/rssFeed/1", "homepage": "https://www.alwatan.com.sa" },
+  { "id": "aawsat", "name": "الشرق الأوسط", "feed_url": "https://aawsat.com/feed", "homepage": "https://aawsat.com" },
+  { "id": "ajel", "name": "عاجل", "feed_url": "https://ajel.sa/rss", "homepage": "https://ajel.sa" },
+  { "id": "almowaten", "name": "المواطن", "feed_url": "https://www.almowaten.net/feed/", "homepage": "https://www.almowaten.net" },
+  { "id": "akhbaar24", "name": "أخبار 24", "feed_url": "https://www.akhbaar24.com/rss", "homepage": "https://www.akhbaar24.com" },
+  { "id": "aljazeera", "name": "الجزيرة نت", "feed_url": "https://www.aljazeera.net/aljazeerarss/a7c186be-1baa-4bd4-9d80-a84db769f779/73d0e1b4-532f-45ef-b135-bfdff8b8cab9", "homepage": "https://www.aljazeera.net" },
+  { "id": "skynews", "name": "سكاي نيوز عربية", "feed_url": "https://www.skynewsarabia.com/rss", "homepage": "https://www.skynewsarabia.com" },
+  { "id": "bbc", "name": "بي بي سي عربي", "feed_url": "https://feeds.bbci.co.uk/arabic/rss.xml", "homepage": "https://www.bbc.com/arabic" },
+  { "id": "cnn", "name": "سي إن إن بالعربية", "feed_url": "https://arabic.cnn.com/rss", "homepage": "https://arabic.cnn.com" },
+  { "id": "france24", "name": "فرانس 24", "feed_url": "https://www.france24.com/ar/rss", "homepage": "https://www.france24.com/ar/" },
+  { "id": "rt", "name": "آر تي عربي", "feed_url": "https://arabic.rt.com/rss/", "homepage": "https://arabic.rt.com" }
+]

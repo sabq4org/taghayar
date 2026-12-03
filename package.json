@@ -1,0 +1,16 @@
+{
+  "name": "taghayar",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.1",
+    "pg": "^8.23.1"
+  }
+}

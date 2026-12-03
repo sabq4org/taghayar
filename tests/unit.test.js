@@ -1,0 +1,139 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { decodeEntities, plainText, normalize, tokens } from "../lib/text.js";
+import { parseFeed, safeUrl } from "../lib/feeds.js";
+import { assign, isDevelopment } from "../lib/cluster.js";
+import { esc, counted, outletsText, developmentsOf, storyPage, movingPage, ago } from "../lib/views.js";
+
+test("entities and tags are reduced to plain text", () => {
+  assert.equal(decodeEntities("&quot;أ&quot; &#1576; &#x062A; &amp;"), '"أ" ب ت &');
+  assert.equal(plainText("<p>مرحبا <b>بكم</b></p><script>alert(1)</script>"), "مرحبا بكم");
+  assert.equal(plainText("&lt;img src=x onerror=alert(1)&gt;نص"), "نص");
+  assert.ok(plainText("كلمة ".repeat(200), 50).endsWith("…"));
+});
+
+test("Arabic normalization folds letter variants and digits", () => {
+  assert.equal(normalize("إأآ ى ة ٣٤"), "ااا ي ه 34");
+  assert.deepEqual(tokens("الدفاع السورية: استشهاد 4 ضباط"), ["دفاع", "سوري", "استشهاد", "4", "ضباط"]);
+});
+
+test("RSS parsing keeps safe links and plain text only", () => {
+  const xml = `<?xml version="1.0"?><rss version="2.0"><channel>
+    <item><title><![CDATA[خبر <b>أول</b>]]></title><link>https://example.com/a?x=1&amp;y=2</link>
+      <description><![CDATA[<p>ملخص &quot;مهم&quot;</p>]]></description><pubDate>Thu, 03 Dec 2026 10:00:00 GMT</pubDate></item>
+    <item><title>رابط خطر</title><link>javascript:alert(1)</link></item>
+    <item><title>بلا تاريخ</title><link>https://example.com/b</link></item>
+  </channel></rss>`;
+  const items = parseFeed(xml);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].title, "خبر أول");
+  assert.equal(items[0].url, "https://example.com/a?x=1&y=2");
+  assert.equal(items[0].summary, 'ملخص "مهم"');
+  assert.equal(items[0].publishedAt.toISOString(), "2026-12-03T10:00:00.000Z");
+  assert.equal(items[1].publishedAt, null);
+  assert.equal(safeUrl("data:text/html,x"), "");
+});
+
+test("Atom entries are parsed", () => {
+  const xml = `<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>tag:1</id><title>عنوان</title>
+    <link rel="alternate" href="https://example.com/x"/><updated>2026-12-03T10:00:00Z</updated><summary>نص</summary></entry></feed>`;
+  const [item] = parseFeed(xml);
+  assert.equal(item.url, "https://example.com/x");
+  assert.equal(item.guid, "tag:1");
+});
+
+const at = (h) => new Date(Date.UTC(2026, 11, 3, h));
+
+test("similar headlines from different outlets share a story; unrelated ones do not", () => {
+  const incoming = [
+    { id: 1, title: "دوريات الأمن تضبط مقيمة لممارستها التسول في الرياض", summary: "", publishedAt: at(8) },
+    { id: 2, title: "دوريات الأمن بمنطقة الرياض تضبط مقيمة لممارستها التسول", summary: "", publishedAt: at(9) },
+    { id: 3, title: "الهلال يهزم الدرعية ويعزز الصدارة في دوري روشن", summary: "", publishedAt: at(10) },
+  ];
+  const r = assign([], incoming);
+  assert.equal(r[0].newKey, r[1].newKey);
+  assert.notEqual(r[0].newKey, r[2].newKey);
+});
+
+test("existing stories keep their ids", () => {
+  const pool = [{ id: 10, storyId: 77, title: "وزير المالية السوري يرفض سداد ديون بلاده لروسيا", summary: "" }];
+  const [r] = assign(pool, [
+    { id: 11, title: "وزير المالية السوري يرفض سداد ديون نظام الأسد لروسيا وإيران", summary: "", publishedAt: at(12) },
+  ]);
+  assert.equal(r.storyId, 77);
+});
+
+test("development detection: repeats vs new information", () => {
+  const prev = ["«الدفاع السعودية»: استشهاد وإصابة ضباط سوريين خلال تدريب بحري مشترك"];
+  assert.equal(isDevelopment("استشهاد وإصابة ضباط سوريين خلال تدريب بحري مشترك", prev), false);
+  assert.equal(isDevelopment("الدفاع السورية: استشهاد 4 ضباط", prev), true);
+  assert.equal(isDevelopment("أي عنوان", []), true);
+});
+
+test("Arabic counting forms", () => {
+  assert.equal(outletsText(1), "مصدر واحد");
+  assert.equal(outletsText(2), "مصدران");
+  assert.equal(outletsText(5), "٥ مصادر");
+  assert.equal(outletsText(12), "١٢ مصدرًا");
+  assert.equal(counted(3, ["a", "b", "c", "d"]), "٣ c");
+  const now = new Date("2026-12-03T12:00:00Z");
+  assert.equal(ago(new Date("2026-12-03T11:58:00Z"), now), "قبل دقيقتين");
+  assert.equal(ago(new Date("2026-12-03T09:00:00Z"), now), "قبل ٣ ساعات");
+});
+
+test("repeats attach to the development before them", () => {
+  const devs = developmentsOf([
+    { id: 1, is_development: true },
+    { id: 2, is_development: false },
+    { id: 3, is_development: true },
+    { id: 4, is_development: false },
+  ]);
+  assert.deepEqual(devs.map((d) => [d.id, d.repeats.map((r) => r.id)]), [[1, [2]], [3, [4]]]);
+});
+
+test("pages escape feed text and drop unsafe links", () => {
+  const now = new Date("2026-12-03T12:00:00Z");
+  const evil = '<script>alert("x")</script>';
+  const html = storyPage({
+    story: { id: 5, title: evil },
+    articles: [
+      { id: 1, title: evil, summary: evil, url: "javascript:alert(1)", published_at: now, fetched_at: now, is_development: true, source_id: "a", source_name: evil },
+    ],
+    outlets: 3,
+    now,
+    baseUrl: "https://taghayar.com",
+  });
+  assert.ok(!html.includes("<script>alert"));
+  assert.ok(!html.includes("javascript:"));
+  assert.ok(html.includes(esc(evil)));
+  const empty = movingPage({ stories: [], outlets: 12, now, baseUrl: "https://taghayar.com" });
+  assert.ok(empty.includes("لا قصص بعد"));
+});
+
+test("without a database the server keeps serving the static demo and survives odd paths", async () => {
+  const { createApp, clientIp } = await import("../server.js");
+  const http = await import("node:http");
+  const server = http.createServer(createApp({ db: () => null }));
+  await new Promise((r) => server.listen(0, r));
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const home = await fetch(`${base}/`);
+    assert.equal(home.status, 200);
+    assert.ok((await home.text()).includes('<script src="data.js"'));
+    assert.equal((await fetch(`${base}/data.js`)).status, 200);
+    assert.equal((await fetch(`${base}/story/1`)).status, 404);
+    // A raw "//" request line once threw outside the error handler and killed the process.
+    const raw = await new Promise((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port, path: "//", method: "GET" }, (res) => resolve(res.statusCode));
+      req.on("error", reject);
+      req.end();
+    });
+    assert.ok(raw >= 400);
+    assert.equal((await fetch(`${base}/healthz`)).status, 200, "still alive");
+  } finally {
+    server.close();
+  }
+  assert.equal(clientIp({ headers: { "x-forwarded-for": "6.6.6.6, 1.2.3.4" }, socket: {} }), "1.2.3.4");
+  assert.equal(clientIp({ headers: { "x-real-ip": "9.9.9.9", "x-forwarded-for": "6.6.6.6" }, socket: {} }), "9.9.9.9");
+});
