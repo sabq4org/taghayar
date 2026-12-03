@@ -182,5 +182,60 @@ test("pages render, escape labels and give the waffle exactly 100 squares", () =
   assert.equal((waffle.match(/<rect /g) || []).length, 100);
   assert.ok(cityPage({ ds, key: "riyadh", outlets: 12, baseUrl: "x" }).includes("الرياض"));
   assert.equal(cityPage({ ds, key: "nowhere", outlets: 12, baseUrl: "x" }), null);
+  assert.equal(cityPage({ ds, key: "others", outlets: 12, baseUrl: "x" }), null, "the remainder has no page");
   assert.ok(cityProfile(ds, "riyadh").indexed.at(-1).city > 0);
+});
+
+// ---------- review findings ----------
+test("week dates are validated: rollover dates and broken sequences are rejected", () => {
+  assert.equal(parseWeekDate("31 Feb,26"), null);
+  const r = parseReport(fakeReport());
+  r.weeks[2] = { start: "2026-11-16", end: "2026-11-22" };
+  const problems = validateReport(r);
+  assert.ok(problems.some((p) => p.includes("does not follow")));
+});
+
+function fallingDataset() {
+  const rows = [];
+  const weeks = [["2026-11-01", "2026-11-07"], ["2026-11-08", "2026-11-14"]];
+  const vals = [
+    { total: 10000, count: 200, riyadh: 6000, jeddah: 4000, food: 7000, fuel: 3000 },
+    { total: 9200, count: 194, riyadh: 5700, jeddah: 3500, food: 6400, fuel: 2800 },
+  ];
+  weeks.forEach(([s, e], i) => {
+    const v = vals[i];
+    const add = (dim, key, label, value, count) =>
+      rows.push({ week_start: s, week_end: e, dim, key, parent: null, label_ar: label, tx_value: value, tx_count: count });
+    add("total", "total", "الإجمالي", v.total, v.count);
+    add("city", "riyadh", "الرياض", v.riyadh * 1000, 100);
+    add("city", "jeddah", "جدة", v.jeddah * 1000, 94);
+    add("activity", "food", "الأطعمة", v.food, 140);
+    add("activity", "fuel", "الوقود", v.fuel, 54);
+  });
+  // A city that only appears this week: no previous week and no growth line.
+  rows.push({ week_start: "2026-11-08", week_end: "2026-11-14", dim: "city", key: "new-town", parent: null, label_ar: "بلدة جديدة", tx_value: 10, tx_count: 1 });
+  return buildDataset(rows);
+}
+
+test("sentences and cards stay true in a week where spending fell", () => {
+  const ds = fallingDataset();
+  const o = overview(ds);
+  assert.ok(o.valueChange < 0 && o.countChange < 0);
+  const s = readingSentences(o, activities(ds)).join(" ");
+  assert.match(s, /بانخفاض/);
+  assert.match(s, /قيمة المدفوعات نقصت 8\.0%/);
+  assert.match(s, /نقص عددها 3\.0%/);
+  assert.match(s, /انخفض متوسط قيمة العملية/);
+  assert.doesNotMatch(s, /أكبر إضافة/);
+  const html = spendingPage({ ds, meta: { latestReport: null, reportsCount: 1, revisions: 0 }, outlets: 12, baseUrl: "x" });
+  assert.ok(!html.includes("أكبر إضافة بالريال"));
+  assert.ok(html.includes("أكبر تراجع بالريال"));
+  assert.ok(!html.includes("أسرع نمو"));
+});
+
+test("a city with no history renders without a growth claim", () => {
+  const html = cityPage({ ds: fallingDataset(), key: "new-town", outlets: 12, baseUrl: "x" });
+  assert.ok(html.includes("بلدة جديدة"));
+  assert.ok(!html.includes("هل تنمو أسرع"));
+  assert.ok(!html.includes("عن الأسبوع السابق،"));
 });

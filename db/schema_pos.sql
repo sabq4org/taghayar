@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS pos_reports (
   published    text,                          -- publish date as SAMA lists it
   fetched_at   timestamptz NOT NULL DEFAULT now(),
   status       text NOT NULL,                 -- 'ok' or 'rejected'
-  problems     text                           -- why a report failed its own arithmetic
+  problems     text,                          -- why a report failed its own arithmetic
+  last_week    date                           -- start of the newest week the report covers
 );
 
 -- One row per week, dimension and key. Reports overlap by three weeks;

@@ -39,6 +39,13 @@ test("spending: storage, revisions and pages", { skip: !url && "TEST_DATABASE_UR
       // A later report restates the last week with a different figure: logged, newest wins.
       const revised = await storeReport(client, "https://www.sama.gov.sa/b.pdf", report(520), "2026-12-07");
       assert.equal(revised, 3, "total, activity and Riyadh changed");
+      // An older report loaded afterwards (archive backfill) must not roll figures back.
+      // Covers 25 Oct – 21 Nov: overlaps three stored weeks, and its 15 Nov total (1380)
+      // differs from the stored one (1000), which would be a fake revision without the guard.
+      const older = report(480);
+      older.weeks = [{ start: "2026-10-25", end: "2026-10-31" }, ...weeks.slice(0, 3)];
+      older.cities[0].values = v(600, 600, 600, 600);
+      assert.equal(await storeReport(client, "https://www.sama.gov.sa/older.pdf", older, "2026-11-23"), 0, "no fake revisions");
     } finally {
       client.release();
     }
