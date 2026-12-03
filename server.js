@@ -12,7 +12,9 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createPool, movingNow, storyWithArticles, developmentsFor, addReport, sourceCount, upsertSources } from "./lib/db.js";
 import { collectOnce } from "./lib/collector.js";
-import { movingPage, storyPage, followingPage, messagePage, setAssetVersion } from "./lib/views.js";
+import { movingPage, storyPage, followingPage, messagePage, setAssetVersion, setSpendingEnabled } from "./lib/views.js";
+import { posTablesReady, loadSpending } from "./lib/pos-db.js";
+import { spendingPage, cityPage } from "./lib/pos-views.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -21,6 +23,7 @@ const STATIC = new Map([
   ["/static/feed.css", ["public/feed.css", "text/css; charset=utf-8"]],
   ["/static/app.js", ["public/app.js", "text/javascript; charset=utf-8"]],
   ["/static/favicon.svg", ["public/favicon.svg", "image/svg+xml"]],
+  ["/static/spending.css", ["public/spending.css", "text/css; charset=utf-8"]],
   ["/assets/plex-regular.ttf", ["assets/plex-regular.ttf", "font/ttf"]],
   ["/assets/plex-bold.ttf", ["assets/plex-bold.ttf", "font/ttf"]],
 ]);
@@ -82,9 +85,10 @@ export function clientIp(req) {
 }
 
 // `db` may be a pool or a function returning the pool once the schema is ready.
-export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date() }) {
+export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false }) {
   const allowReport = rateLimiter(10, 60_000);
   const getDb = typeof db === "function" ? db : () => db;
+  const spendingOn = typeof spending === "function" ? spending : () => spending;
 
   return async function handle(req, res) {
     let p = "";
@@ -117,6 +121,19 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       }
       if (isRead && p === "/following") {
         return send(res, 200, followingPage({ outlets: await sourceCount(db) }));
+      }
+      if (isRead && spendingOn() && (p === "/spending" || p.startsWith("/spending/city/"))) {
+        const [data, outlets] = await Promise.all([loadSpending(db), sourceCount(db)]);
+        if (!data) {
+          return send(res, 503, messagePage({ title: "نبض الإنفاق", text: "لم تصل بيانات البنك المركزي بعد.", outlets }));
+        }
+        if (p === "/spending") {
+          return send(res, 200, spendingPage({ ...data, outlets, baseUrl }), undefined, { "cache-control": "no-cache" });
+        }
+        const key = p.slice("/spending/city/".length);
+        const html = /^[a-z0-9-]{1,60}$/.test(key) ? cityPage({ ds: data.ds, key, outlets, baseUrl }) : null;
+        if (!html) return send(res, 404, messagePage({ title: "لم نجد هذه المدينة", text: "قد يكون الرابط غير صحيح.", outlets }));
+        return send(res, 200, html, undefined, { "cache-control": "no-cache" });
       }
       const storyMatch = p.match(/^\/story\/(\d{1,15})$/);
       if (isRead && storyMatch) {
@@ -163,7 +180,10 @@ async function main() {
   let live = null; // the pool, once the schema is confirmed
   setAssetVersion(await assetVersion());
   const port = Number(process.env.PORT) || 8080;
-  const server = http.createServer(createApp({ db: () => live, baseUrl: process.env.BASE_URL || "https://taghayar.com" }));
+  let spending = false; // true once db/schema_pos.sql has been applied
+  const server = http.createServer(
+    createApp({ db: () => live, spending: () => spending, baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
+  );
   server.listen(port, () => console.log(`listening on ${port}`));
   if (!pool) {
     console.warn("DATABASE_URL is not set: serving the static demo.");
@@ -178,6 +198,43 @@ async function main() {
     } catch (err) {
       console.error(JSON.stringify({ level: "error", event: "collect", message: err.message }));
     }
+  };
+  // «نبض الإنفاق»: enabled once its tables exist; SAMA publishes weekly, so checking
+  // the listing every six hours is plenty.
+  const posEvery = Number(process.env.POS_EVERY_HOURS ?? 6);
+  const collectSpending = async () => {
+    try {
+      const { collectPos } = await import("./lib/pos-collector.js");
+      const r = await collectPos(pool);
+      console.log(JSON.stringify({ level: "info", event: "pos-collect", listed: r.listed, new: r.new, skipped: r.skipped, results: r.results?.map((x) => x.status) }));
+    } catch (err) {
+      console.error(JSON.stringify({ level: "error", event: "pos-collect", message: err.message }));
+    }
+  };
+  const watchSpending = () => {
+    const check = async () => {
+      try {
+        if (!(await posTablesReady(pool))) return false;
+        spending = true;
+        setSpendingEnabled(true);
+        console.log("spending tables ready: «نبض الإنفاق» enabled");
+        if (posEvery > 0) {
+          collectSpending();
+          setInterval(collectSpending, posEvery * 3600_000).unref();
+        }
+        return true;
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event: "pos-check", message: err.message }));
+        return false;
+      }
+    };
+    check().then((ok) => {
+      if (ok) return;
+      const timer = setInterval(async () => {
+        if (await check()) clearInterval(timer);
+      }, 300_000);
+      timer.unref();
+    });
   };
   // Checks the database every minute until it is reachable and has the tables.
   const goLive = async () => {
@@ -194,6 +251,7 @@ async function main() {
         collect();
         setInterval(collect, every * 60_000).unref();
       }
+      watchSpending();
       return true;
     } catch (err) {
       console.error(JSON.stringify({ level: "error", event: "startup", message: err.message }));

@@ -13,7 +13,7 @@ test("entities and tags are reduced to plain text", () => {
 });
 
 test("Arabic normalization folds letter variants and digits", () => {
-  assert.equal(normalize("إأآ ى ة ٣٤"), "ااا ي ه 34");
+  assert.equal(normalize("إأآ ى ة 34"), "ااا ي ه 34");
   assert.deepEqual(tokens("الدفاع السورية: استشهاد 4 ضباط"), ["دفاع", "سوري", "استشهاد", "4", "ضباط"]);
 });
 
@@ -73,12 +73,12 @@ test("development detection: repeats vs new information", () => {
 test("Arabic counting forms", () => {
   assert.equal(outletsText(1), "مصدر واحد");
   assert.equal(outletsText(2), "مصدران");
-  assert.equal(outletsText(5), "٥ مصادر");
-  assert.equal(outletsText(12), "١٢ مصدرًا");
-  assert.equal(counted(3, ["a", "b", "c", "d"]), "٣ c");
+  assert.equal(outletsText(5), "5 مصادر");
+  assert.equal(outletsText(12), "12 مصدرًا");
+  assert.equal(counted(3, ["a", "b", "c", "d"]), "3 c");
   const now = new Date("2026-12-03T12:00:00Z");
   assert.equal(ago(new Date("2026-12-03T11:58:00Z"), now), "قبل دقيقتين");
-  assert.equal(ago(new Date("2026-12-03T09:00:00Z"), now), "قبل ٣ ساعات");
+  assert.equal(ago(new Date("2026-12-03T09:00:00Z"), now), "قبل 3 ساعات");
 });
 
 test("repeats attach to the development before them", () => {

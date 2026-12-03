@@ -4,7 +4,7 @@
   const KEY = "taghayar.follows.v1";
   const esc = (v) =>
     String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const nf = new Intl.NumberFormat("ar-SA-u-nu-arab");
+  const nf = new Intl.NumberFormat("ar-SA-u-nu-latn");
 
   function load() {
     try {
@@ -74,6 +74,18 @@
     });
     follows[head.dataset.story] = Number(head.dataset.latest) || seen;
     save(follows);
+  }
+
+  // «نبض الإنفاق»: mark a week that arrived since the last visit.
+  const spendingWeek = document.querySelector("[data-spending-week]");
+  if (spendingWeek) {
+    try {
+      const key = "taghayar.spending.seen.v1";
+      const seen = localStorage.getItem(key);
+      const week = spendingWeek.dataset.spendingWeek;
+      if (seen && seen < week) spendingWeek.querySelector("[data-new-week]")?.removeAttribute("hidden");
+      localStorage.setItem(key, week);
+    } catch {}
   }
 
   async function refresh() {
