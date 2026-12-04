@@ -9,16 +9,17 @@ enum Theme {
         Color(hex: usesBabyBlue ? blue : classic)
     }
 
-    static let ink = color(0x182921, 0x14283F)
-    static let muted = color(0x58675E, 0x485C70)
-    static let paper = color(0xF9FAF6, 0xF7FAFD)
-    static let rule = color(0xD7DFD5, 0xD6E1ED)
+    static let ink = color(0x1A2420, 0x14283F)
+    static let muted = color(0x5C675F, 0x485C70)
+    static let paper = color(0xF6F5F1, 0xF7FAFD)
+    static let rule = color(0xE4E1D8, 0xD6E1ED)
     static let brand = color(0x164E40, 0x234775)
     static let dark = color(0x103E34, 0x172F54)
-    static let accent = color(0xE0EFB2, 0x93C5FD)
+    static let accent = color(0xE7F2EA, 0x93C5FD)
+    static let signal = color(0x1F6B45, 0x3B82C4)
     static let card = Color.white
-    static let soft = color(0xE9EDE7, 0xE8F1FC)
-    static let onBrandMuted = color(0xBFD3C6, 0xC9DFF9)
+    static let soft = color(0xEEECE6, 0xE8F1FC)
+    static let onBrandMuted = color(0xD7E8DF, 0xC9DFF9)
     static let onBrandHeading = usesBabyBlue ? accent : Color.white
     static let alert = color(0xB42318, 0x8E221B)
 
@@ -31,12 +32,12 @@ enum Theme {
     static let latestAlert = usesBabyBlue ? Color(hex: 0xFFD6D1) : alert
     static let timelineBadgeBackground = brand
     static let timelineBadgeText = Color.white
-    static let updateBackground = color(0xF0F4E8, 0xEEF6FF)
-    static let updateEdge = color(0x8DB65A, 0x74A9E1)
-    static let timelineDot = color(0x9AB09F, 0x7189A2)
-    static let timelineRule = color(0xC9D3C6, 0xB5C9E1)
-    static let bodySecondary = color(0x3C4A42, 0x3C5066)
-    static let chartTrack = color(0xE6EBE3, 0xE3ECF6)
+    static let updateBackground = color(0xE7F2EA, 0xEEF6FF)
+    static let updateEdge = signal
+    static let timelineDot = color(0x1F6B45, 0x7189A2)
+    static let timelineRule = color(0xC9DDD0, 0xB5C9E1)
+    static let bodySecondary = color(0x3A4640, 0x3C5066)
+    static let chartTrack = color(0xE6E4DC, 0xE3ECF6)
     static let earlierAlertText = color(0x4B5A51, 0x485C70)
 }
 
