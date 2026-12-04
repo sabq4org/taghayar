@@ -1,0 +1,48 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "taghayar-static",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4181",
+        "--bind",
+        "127.0.0.1"
+      ],
+      "port": 4181
+    },
+    {
+      "name": "taghayar-engine",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "server.js"
+      ],
+      "port": 4182,
+      "env": {
+        "PORT": "4182",
+        "DATABASE_URL": "postgres://taghayar@127.0.0.1:5499/taghayar",
+        "BASE_URL": "http://localhost:4182",
+        "COLLECT_EVERY_MINUTES": "0",
+        "POS_EVERY_HOURS": "0"
+      }
+    },
+    {
+      "name": "taghayar-push",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "set -a; . ./.env.local; set +a; exec node server.js"
+      ],
+      "port": 4183,
+      "env": {
+        "PORT": "4183",
+        "DATABASE_URL": "postgres://taghayar@127.0.0.1:5499/taghayar",
+        "BASE_URL": "http://localhost:4183",
+        "COLLECT_EVERY_MINUTES": "0",
+        "POS_EVERY_HOURS": "0"
+      }
+    }
+  ]
+}
