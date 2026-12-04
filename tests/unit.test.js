@@ -15,6 +15,19 @@ test("entities and tags are reduced to plain text", () => {
 test("Arabic normalization folds letter variants and digits", () => {
   assert.equal(normalize("إأآ ى ة 34"), "ااا ي ه 34");
   assert.deepEqual(tokens("الدفاع السورية: استشهاد 4 ضباط"), ["دفاع", "سوري", "استشهاد", "4", "ضباط"]);
+  // Tanween alif and «ها» endings fold into the plain word; «وزارة» keeps its root.
+  assert.deepEqual(tokens("جنيهاً عربياً الأول من نوعها"), tokens("الجنيه العربي الأول من نوعه"));
+  assert.deepEqual(tokens("وزارة"), ["زاره"]);
+});
+
+test("an outlet's rewording of a story joins it (Asharq Al-Awsat and RT, 3 Dec 2026)", () => {
+  const r = assign([], [
+    { id: 1, title: "السعودية تُصدر جنيهاً من «الذهب البنفسجي» هو الأول من نوعه عالمياً", summary: "اعتمد خادم الحرمين الشريفين مبادرة الأمير محمد بن سلمان ولي العهد بإصدار البنك المركزي السعودي (ساما) جنيهاً عربياً سعودياً من الذهب البنفسجي النادر", publishedAt: at(8) },
+    { id: 2, title: "الأول من نوعه في العالم.. إصدار تذكاري للجنيه العربي السعودي (صور)", summary: "أصدرت السعودية اليوم الخميس إصدارا تذكاريا للجنيه العربي السعودي في خطوة وصفت بأنها الأولى من نوعها عالميا.", publishedAt: at(9) },
+    { id: 3, title: "الهلال يهزم الدرعية ويعزز الصدارة في دوري روشن", summary: "", publishedAt: at(10) },
+  ]);
+  assert.equal(r[0].newKey, r[1].newKey);
+  assert.notEqual(r[0].newKey, r[2].newKey);
 });
 
 test("RSS parsing keeps safe links and plain text only", () => {
