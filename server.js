@@ -9,6 +9,7 @@
 //                           follow alerts for the iOS app; off until set and db/schema_apns.sql is applied
 //   ANTHROPIC_API_KEY       «الجديد» lines and sections by Claude; off until set and db/schema_llm.sql is applied
 //   FEED_JUDGE              on: the main feed follows Claude's story verdicts (stored for comparison otherwise)
+//   STORY_MERGE             on: stories Claude finds to be one are joined (recorded only otherwise)
 //   METRICS_KEY             opens /internal/metrics?key=…; trial counters are on once db/schema_metrics.sql is applied
 // Until the database answers and db/schema.sql has been applied, the server keeps
 // serving the original static demo, so deploying this never takes the site down.
@@ -25,6 +26,7 @@ import { posTablesReady, loadSpending } from "./lib/pos-db.js";
 import { spendingPage, cityPage, cityKeys } from "./lib/pos-views.js";
 import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
 import { llmCaller, llmTablesReady, enrichDue, enrichMoving, enrichStory, SECTIONS, judgeDue, verdictsReady, verdictsFor } from "./lib/llm.js";
+import { linkDue, linksReady, mergedInto } from "./lib/linker.js";
 import { cleanEvent, countEvent, metricsTablesReady, metricsReport, metricsPage } from "./lib/metrics.js";
 import { cleanToken, cleanAlertMode, followApns, followApnsMany, unfollowApns, removeApnsDevice, followedApns, apnsStatus, setApnsMode, apnsTablesReady, apnsDailyTablesReady, sendApnsDue, apnsSender } from "./lib/apns.js";
 import { sendApnsDigestDue } from "./lib/apns-digest.js";
@@ -391,6 +393,8 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       if (isRead && storyMatch) {
         const [found, outlets] = await Promise.all([storyWithArticles(db, storyMatch[1], now), sourceCount(db)]);
         if (!found || !found.articles.length) {
+          const into = await mergedInto(db, storyMatch[1]);
+          if (into) return send(res, 301, "", "text/plain; charset=utf-8", { location: `/story/${into}` });
           return send(res, 404, messagePage({ title: "لم نجد هذه القصة", text: "قد يكون الرابط غير صحيح.", outlets }));
         }
         if (llmOn()) await enrichStory(db, found);
@@ -419,7 +423,12 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       }
       const appStory = p.match(/^\/api\/app\/story\/(\d{1,15})$/);
       if (isRead && appStory) {
-        const found = await storyWithArticles(db, appStory[1], now);
+        let found = await storyWithArticles(db, appStory[1], now);
+        if (found && !found.articles.length) {
+          // A story joined to another answers with the story it joined.
+          const into = await mergedInto(db, appStory[1]);
+          if (into) found = await storyWithArticles(db, into, now);
+        }
         if (!found || !found.articles.length) return send(res, 404, "{}", JSON_TYPE, { "cache-control": "no-store" });
         if (llmOn()) await enrichStory(db, found);
         return send(res, 200, JSON.stringify(appStoryJson(found)), JSON_TYPE, { "cache-control": "no-store" });
@@ -557,6 +566,9 @@ async function main() {
   // Claude judges every story once story_verdicts exists; the feed follows those verdicts
   // only with FEED_JUDGE=on, so they can be compared with the rules before they decide.
   let judging = false;
+  // Claude checks whether a story is one already running once story_links exists; the
+  // stories are joined only with STORY_MERGE=on, so the decisions can be checked first.
+  let linking = false;
   const feedJudged = () => judging && process.env.FEED_JUDGE === "on";
   const server = http.createServer(
     createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), apns: () => Boolean(apnsSend), apnsDaily: () => Boolean(apnsDaily), metrics: () => metricsOn, llm: () => Boolean(llmCall), judge: feedJudged, metricsKey: process.env.METRICS_KEY || "", editorialKey: process.env.EDITORIAL_KEY || "", baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
@@ -603,6 +615,14 @@ async function main() {
         if (r.lines || r.sections || r.failed) console.log(JSON.stringify({ level: "info", event: "llm", ...r }));
       } catch (err) {
         console.error(JSON.stringify({ level: "error", event: "llm", message: err.message }));
+      }
+    }
+    if (llmCall && linking) {
+      try {
+        const r = await linkDue(pool, { call: llmCall, limit: 30, merge: process.env.STORY_MERGE === "on" });
+        if (r.checked || r.failed) console.log(JSON.stringify({ level: "info", event: "link", ...r }));
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event: "link", message: err.message }));
       }
     }
     if (llmCall && judging) {
@@ -722,6 +742,10 @@ async function main() {
           if (caller && ok) {
             llmCall = caller;
             console.log("llm tables ready: «الجديد» lines and sections enabled");
+            linksReady(pool).then((ready) => {
+              linking = ready;
+              if (ready) console.log(`story links ready: Claude joins split stories (${process.env.STORY_MERGE === "on" ? "merging" : "shadow, STORY_MERGE is not on"})`);
+            }).catch(() => {});
             return verdictsReady(pool).then((ready) => {
               judging = ready;
               if (ready) console.log(`story verdicts ready: Claude judges the feed (${feedJudged() ? "deciding" : "shadow, FEED_JUDGE is not on"})`);
