@@ -18,6 +18,12 @@ enum Words {
     static func copies(_ n: Int) -> String { counted(n, ("نسخة أخرى", "نسختان أخريان", "نسخ أخرى", "نسخة أخرى")) }
     static func stories(_ n: Int) -> String { counted(n, ("قصة واحدة", "قصتان", "قصص", "قصة")) }
 
+    /// «حُدّث الآن» / «حُدّث قبل دقيقتين».
+    static func updated(_ date: Date, now: Date = .now) -> String {
+        let a = ago(date, now: now)
+        return "حُدّث \(a)"
+    }
+
     static func ago(_ date: Date, now: Date = .now) -> String {
         let mins = max(0, Int((now.timeIntervalSince(date) / 60).rounded()))
         if mins < 1 { return "الآن" }

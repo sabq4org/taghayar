@@ -102,6 +102,7 @@ struct FollowChip: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(on ? Color.clear : Theme.rule, lineWidth: 1.5))
         }
         .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: on)
         .accessibilityHint(on ? "يوقف متابعة القصة" : "يعلّم لك الجديد فيها ويرسل تنبيهًا عند كل تطور")
     }
 }

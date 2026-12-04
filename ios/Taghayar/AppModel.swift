@@ -7,9 +7,17 @@ enum Tab: Hashable { case now, spending, archive, following }
 @Observable
 final class AppModel {
     // Feed
-    var feed: NowResponse?
+    var feed: NowResponse? = FeedCache.load()?.feed
     var feedError = false
     var loadingFeed = false
+    /// When the feed on screen was fetched. Survives launches with the cached copy.
+    var feedUpdatedAt: Date? = FeedCache.load()?.at
+    /// The last refresh failed while an older feed is on screen.
+    var feedStale = false
+    /// A newer feed fetched in the background that brings stories the reader has not seen;
+    /// it waits behind the «قصص جديدة» pill so the page does not jump under the reader.
+    var pendingFeed: NowResponse?
+    var pendingNewCount = 0
 
     // Follows («أتابعها»), newest follow first, with their latest developments
     private(set) var follows: [String] = SharedStore.follows
@@ -29,15 +37,40 @@ final class AppModel {
 
     // MARK: Feed
 
-    func loadFeed() async {
+    /// `quietly`: a background refresh (returning to the app). New stories then wait behind the
+    /// pill instead of reshuffling the page; a pull or a first load shows them at once.
+    func loadFeed(quietly: Bool = false) async {
         loadingFeed = true
         defer { loadingFeed = false }
         do {
-            feed = try await API.now()
+            let (fresh, data) = try await API.nowWithData()
+            let now = Date.now
+            FeedCache.save(data, at: now)
+            feedUpdatedAt = now
             feedError = false
+            feedStale = false
+            let known = Set((feed?.stories ?? []).map(\.id))
+            let added = fresh.stories.filter { !known.contains($0.id) }.count
+            if quietly, feed != nil, added > 0 {
+                pendingFeed = fresh
+                pendingNewCount = added
+            } else {
+                feed = fresh
+                pendingFeed = nil
+                pendingNewCount = 0
+            }
         } catch {
             feedError = feed == nil
+            feedStale = feed != nil
         }
+    }
+
+    /// The pill was tapped: show the waiting feed.
+    func showPendingFeed() {
+        guard let pendingFeed else { return }
+        feed = pendingFeed
+        self.pendingFeed = nil
+        pendingNewCount = 0
     }
 
     // MARK: Read line
@@ -164,5 +197,24 @@ final class AppModel {
     func open(storyId: String) {
         tab = .now
         nowPath = [storyId]
+    }
+}
+
+/// The last feed the app fetched, kept in Caches so a launch without network still shows news.
+enum FeedCache {
+    private static var url: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "now.json")
+    }
+
+    static func save(_ data: Data, at date: Date) {
+        try? data.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+    }
+
+    static func load() -> (feed: NowResponse, at: Date)? {
+        guard let data = try? Data(contentsOf: url),
+              let feed = try? ISODate.decoder.decode(NowResponse.self, from: data) else { return nil }
+        let at = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+        return (feed, at)
     }
 }

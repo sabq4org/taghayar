@@ -20,7 +20,7 @@ struct TaghayarApp: App {
                     delegate.model.reloadFromStore()
                     Task {
                         await delegate.model.refreshAlertStatus()
-                        async let a: () = delegate.model.loadFeed()
+                        async let a: () = delegate.model.loadFeed(quietly: true)
                         async let b: () = delegate.model.loadFollowed()
                         _ = await (a, b)
                     }

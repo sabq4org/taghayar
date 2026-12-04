@@ -17,6 +17,10 @@ struct API {
     }()
 
     private static func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        try ISODate.decoder.decode(T.self, from: await raw(path, query: query))
+    }
+
+    private static func raw(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
         var comps = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { comps.queryItems = query }
         let url = comps.url!
@@ -25,10 +29,16 @@ struct API {
         let (data, response) = try await Task { try await session.data(from: url) }.value
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else { throw Failure.status(code) }
-        return try ISODate.decoder.decode(T.self, from: data)
+        return data
     }
 
     static func now() async throws -> NowResponse { try await get("api/app/now") }
+
+    /// The feed with its raw bytes, so the app can keep the last copy for when the network is gone.
+    static func nowWithData() async throws -> (NowResponse, Data) {
+        let data = try await raw("api/app/now")
+        return (try ISODate.decoder.decode(NowResponse.self, from: data), data)
+    }
     static func story(_ id: String) async throws -> StoryDetail { try await get("api/app/story/\(id)") }
     static func followed(_ ids: [String]) async throws -> [FollowedRow] {
         guard !ids.isEmpty else { return [] }
