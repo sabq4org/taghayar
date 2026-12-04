@@ -14,12 +14,15 @@ final class AppModel {
     var feedUpdatedAt: Date? = FeedCache.load()?.at
     /// The last refresh failed while an older feed is on screen.
     var feedStale = false
-    /// A newer feed fetched in the background that brings stories the reader has not seen;
-    /// it waits behind the «قصص جديدة» pill so the page does not jump under the reader.
+    /// A newer feed fetched in the background that brings stories the reader has not seen, or a
+    /// new development in one already on the page; it waits behind the pill so the page does not
+    /// jump under the reader.
     var pendingFeed: NowResponse?
-    var pendingNewCount = 0
-    /// Stories the pill just brought in, marked «جديدة» on their cards until the reader pulls.
+    var pendingNewCount = 0     // stories not on the page yet
+    var pendingUpdatedCount = 0 // stories on the page with a newer development
+    /// What the pill brought in: shown first, marked «جديدة» / «تحديث», until the reader pulls.
     var freshIDs: Set<String> = []
+    var updatedIDs: Set<String> = []
 
     // Follows («أتابعها»), newest follow first, with their latest developments
     private(set) var follows: [String] = SharedStore.follows
@@ -51,16 +54,20 @@ final class AppModel {
             feedUpdatedAt = now
             feedError = false
             feedStale = false
-            let known = Set((feed?.stories ?? []).map(\.id))
-            let added = fresh.stories.filter { !known.contains($0.id) }.count
-            if quietly, feed != nil, added > 0 {
+            let change = changes(from: feed, to: fresh)
+            if quietly, feed != nil, !(change.added.isEmpty && change.updated.isEmpty) {
                 pendingFeed = fresh
-                pendingNewCount = added
+                pendingNewCount = change.added.count
+                pendingUpdatedCount = change.updated.count
             } else {
-                feed = fresh
+                if !quietly {
+                    freshIDs = []
+                    updatedIDs = []
+                }
+                feed = markedFirst(fresh)
                 pendingFeed = nil
                 pendingNewCount = 0
-                if !quietly { freshIDs = [] }
+                pendingUpdatedCount = 0
             }
         } catch {
             feedError = feed == nil
@@ -68,18 +75,42 @@ final class AppModel {
         }
     }
 
-    /// The pill was tapped: show the waiting feed, mark the stories it brought, and return the
-    /// first of them in page order so the page can scroll to it.
+    /// The pill was tapped: show the waiting feed with what it brought at the top (new stories,
+    /// then stories with a new development), and return the first of them.
     @discardableResult
     func showPendingFeed() -> NowStory? {
         guard let pendingFeed else { return nil }
-        let known = Set((feed?.stories ?? []).map(\.id))
-        let added = pendingFeed.stories.filter { !known.contains($0.id) }
-        freshIDs = Set(added.map(\.id))
-        feed = pendingFeed
+        let change = changes(from: feed, to: pendingFeed)
+        freshIDs = change.added
+        updatedIDs = change.updated
+        feed = markedFirst(pendingFeed)
         self.pendingFeed = nil
         pendingNewCount = 0
-        return added.first
+        pendingUpdatedCount = 0
+        return feed?.stories.first
+    }
+
+    /// Stories in `new` that are not in `old`, and stories in both whose latest development changed.
+    private func changes(from old: NowResponse?, to new: NowResponse) -> (added: Set<String>, updated: Set<String>) {
+        let before = Dictionary((old?.stories ?? []).map { ($0.id, $0.latest.id) }, uniquingKeysWith: { a, _ in a })
+        var added = Set<String>(), updated = Set<String>()
+        for s in new.stories {
+            if let was = before[s.id] {
+                if was != s.latest.id { updated.insert(s.id) }
+            } else {
+                added.insert(s.id)
+            }
+        }
+        return (added, updated)
+    }
+
+    /// The server's order, except that marked stories come first: new ones, then updated ones.
+    private func markedFirst(_ r: NowResponse) -> NowResponse {
+        guard !(freshIDs.isEmpty && updatedIDs.isEmpty) else { return r }
+        let added = r.stories.filter { freshIDs.contains($0.id) }
+        let updated = r.stories.filter { updatedIDs.contains($0.id) && !freshIDs.contains($0.id) }
+        let rest = r.stories.filter { !freshIDs.contains($0.id) && !updatedIDs.contains($0.id) }
+        return NowResponse(outlets: r.outlets, stories: added + updated + rest, sections: r.sections)
     }
 
     // MARK: Read line

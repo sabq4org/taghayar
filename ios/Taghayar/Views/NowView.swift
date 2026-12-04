@@ -34,7 +34,7 @@ struct NowView: View {
             .background(Theme.paper)
             .refreshable { await refresh() }
             .overlay(alignment: .top) {
-                if model.pendingNewCount > 0 {
+                if model.pendingNewCount + model.pendingUpdatedCount > 0 {
                     Button {
                         let first = model.showPendingFeed()
                         // A section filter must not hide the story the reader asked to see.
@@ -47,7 +47,7 @@ struct NowView: View {
                             }
                         }
                     } label: {
-                        Label(Words.counted(model.pendingNewCount, ("قصة جديدة", "قصتان جديدتان", "قصص جديدة", "قصة جديدة")),
+                        Label(pillText,
                               systemImage: "arrow.up")
                             .font(.plex(14.5, bold: true, relativeTo: .subheadline))
                             .foregroundStyle(.white)
@@ -58,10 +58,10 @@ struct NowView: View {
                     .buttonStyle(.plain)
                     .padding(.top, 8)
                     .transition(.move(edge: .top).combined(with: .opacity))
-                    .accessibilityHint("يعرض القصص الجديدة في أعلى الصفحة")
+                    .accessibilityHint("يعرض الجديد في أعلى الصفحة")
                 }
             }
-            .animation(.snappy, value: model.pendingNewCount)
+            .animation(.snappy, value: model.pendingNewCount + model.pendingUpdatedCount)
             .sensoryFeedback(.impact(weight: .light), trigger: pulls)
             .sensoryFeedback(.impact(weight: .light), trigger: revealed)
             }
@@ -72,6 +72,16 @@ struct NowView: View {
     }
 
     private static let top = "top"
+
+    /// «قصتان جديدتان» / «تحديث جديد» / «قصة جديدة وتحديثان».
+    private var pillText: String {
+        let new = model.pendingNewCount, updated = model.pendingUpdatedCount
+        let stories = Words.counted(new, ("قصة جديدة", "قصتان جديدتان", "قصص جديدة", "قصة جديدة"))
+        let updates = Words.counted(updated, ("تحديث جديد", "تحديثان جديدان", "تحديثات جديدة", "تحديثًا جديدًا"))
+        if updated == 0 { return stories }
+        if new == 0 { return updates }
+        return stories + " و" + Words.counted(updated, ("تحديث", "تحديثان", "تحديثات", "تحديثًا"))
+    }
 
     private func refresh() async {
         await model.loadFeed()
@@ -124,15 +134,17 @@ struct StoryCard: View {
 
     var body: some View {
         let moving = story.recentDevs > 0
-        let fresh = model.freshIDs.contains(story.id)
+        let tag: String? = model.freshIDs.contains(story.id) ? "جديدة"
+            : model.updatedIDs.contains(story.id) ? "تحديث" : nil
+        let fresh = tag != nil
         CardBox {
             HStack(alignment: .center, spacing: 8) {
                 Text(verbatim: "\(story.recentDevs)")
                     .font(.plex(22, bold: true, relativeTo: .title3))
                     .foregroundStyle(moving ? Theme.green : Theme.muted)
                 Text(pulseLabel).font(.plex(13.5, relativeTo: .footnote)).foregroundStyle(Theme.muted)
-                if fresh {
-                    Text("جديدة")
+                if let tag {
+                    Text(tag)
                         .font(.plex(12.5, bold: true, relativeTo: .caption))
                         .foregroundStyle(Theme.dark)
                         .padding(.horizontal, 7).padding(.vertical, 1)
