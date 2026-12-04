@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createPool, movingNow, storyWithArticles, developmentsFor, addReport, sourceCount, upsertSources, indexableStories, archiveStories } from "./lib/db.js";
 import { collectOnce } from "./lib/collector.js";
-import { esc, layout, movingPage, storyPage, archivePage, developmentsOf, safeHref, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey, sitemapXml, rssXml, STORY_MIN_OUTLETS } from "./lib/views.js";
+import { appSummary, esc, layout, movingPage, storyPage, archivePage, developmentsOf, safeHref, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey, sitemapXml, rssXml, STORY_MIN_OUTLETS } from "./lib/views.js";
 import { posTablesReady, loadSpending } from "./lib/pos-db.js";
 import { spendingPage, cityPage, cityKeys } from "./lib/pos-views.js";
 import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
@@ -154,17 +154,6 @@ export function appArchive({ stories, total, page, pageSize }) {
       latest: { title: s.latest_title, source: s.latest_source, at: iso(s.latest_at) },
     })),
   };
-}
-
-// The publisher's own lead, as the feed gave it: whitespace folded, clipped at a word,
-// and dropped when it only repeats the headline.
-export function appSummary(summary, title, max = 320) {
-  const s = String(summary ?? "").replace(/\s+/g, " ").trim();
-  if (!s || s === String(title ?? "").trim()) return null;
-  if (s.length <= max) return s;
-  const cut = s.slice(0, max);
-  const sp = cut.lastIndexOf(" ");
-  return `${(sp > max * 0.6 ? cut.slice(0, sp) : cut).trim()}…`;
 }
 
 export function outletMix(articles) {

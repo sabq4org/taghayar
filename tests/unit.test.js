@@ -218,7 +218,7 @@ test("moving and archive cards keep an opening neutral", () => {
     latest_at: now, devs_fetched_at: now, hourly: [0, 0, 0, 0, 0, 1],
   };
   const moving = movingPage({ stories: [story], outlets: 2, now, baseUrl: "https://taghayar.com" });
-  assert.match(moving, /بداية القصة:/);
+  assert.match(moving, /بداية القصة في مصدر أ/);
   assert.doesNotMatch(moving, /الجديد:/);
   const archive = archivePage({ stories: [story], page: 1, totalPages: 1, total: 1, outlets: 2, now, baseUrl: "https://taghayar.com" });
   assert.match(archive, /بداية القصة:/);
@@ -359,4 +359,33 @@ test("without a database the server keeps serving the static demo and survives o
   }
   assert.equal(clientIp({ headers: { "x-forwarded-for": "6.6.6.6, 1.2.3.4" }, socket: {} }), "1.2.3.4");
   assert.equal(clientIp({ headers: { "x-real-ip": "9.9.9.9", "x-forwarded-for": "6.6.6.6" }, socket: {} }), "9.9.9.9");
+});
+
+test("a story with only its first report shows the lead, not a zero counter", () => {
+  const now = new Date("2026-12-04T12:00:00Z");
+  const first = {
+    id: 41, title: "تعديل نظام المحاماة", created_at: new Date("2026-12-04T11:09:00Z"), last_development_at: now,
+    outlets: 1, developments: 1, recent_devs: 1, repeats_since: 0, latest_id: 401,
+    latest_title: "تعديل نظام المحاماة", latest_summary: "قرر مجلس الوزراء   تعديل نظام المحاماة في المملكة <b>.",
+    latest_source: "أخبار 24", latest_at: now, devs_fetched_at: now, hourly: [0, 0, 0, 0, 0, 1],
+  };
+  const card = (story) => movingPage({ stories: [story], outlets: 17, now, baseUrl: "https://taghayar.com" }).match(/<article class="row[\s\S]*?<\/article>/)[0];
+  const html = card(first);
+  assert.match(html, /^<article class="row start">/);
+  assert.doesNotMatch(html, /class="pulse"|آخر ساعتين|تطورًا|class="delta"/);
+  assert.match(html, /<p class="excerpt">قرر مجلس الوزراء تعديل نظام المحاماة في المملكة &lt;b&gt;\.<\/p>/);
+  assert.match(html, /<div class="meta">بداية القصة في أخبار 24 \/ قبل 51 دقيقة<\/div>/);
+  assert.match(html, /data-follow="41" data-latest="\d+"/);
+  // No lead, or one that only repeats the headline: the headline and the source line stand alone.
+  assert.doesNotMatch(card({ ...first, latest_summary: first.latest_title }), /class="excerpt"/);
+  assert.doesNotMatch(card({ ...first, latest_summary: null }), /class="excerpt"/);
+  // A long lead is clipped at a word.
+  const long = card({ ...first, latest_summary: "كلمة ".repeat(80) });
+  assert.match(long, /<p class="excerpt">(?:كلمة ?){30,42}…<\/p>/);
+  // Reprints by other outlets are named; a real development brings the counter back.
+  assert.match(card({ ...first, outlets: 3 }), /بداية القصة في أخبار 24 \/ قبل 51 دقيقة \/ 3 مصادر/);
+  const moved = card({ ...first, outlets: 2, developments: 2, recent_devs: 2, latest_title: "إضافة من مصدر ثان", latest_source: "المواطن" });
+  assert.match(moved, /^<article class="row">/);
+  assert.match(moved, /class="pulse"><strong>1<\/strong><span>تطور في آخر ساعتين/);
+  assert.match(moved, /<b>الجديد:<\/b> إضافة من مصدر ثان/);
 });
