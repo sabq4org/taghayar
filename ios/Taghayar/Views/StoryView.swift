@@ -233,6 +233,12 @@ private struct EventView: View {
                 .font(.plex(17, bold: true, relativeTo: .headline))
                 .foregroundStyle(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
+            if let line = dev.line {
+                (Text("ما أضافه: ").bold().foregroundColor(Theme.dark) + Text(line))
+                    .font(.plex(15, relativeTo: .subheadline))
+                    .foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let summary = dev.summary {
                 Text(summary)
                     .font(.plex(14, relativeTo: .subheadline))

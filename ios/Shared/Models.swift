@@ -5,6 +5,7 @@ import Foundation
 struct Dev: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let title: String
+    var line: String? = nil // «الجديد» as Claude wrote it; absent until written
     let source: String
     let at: Date
     let fetchedAt: Date
@@ -22,11 +23,18 @@ struct NowStory: Codable, Identifiable, Hashable, Sendable {
     let createdAt: Date?
     let repeatsSince: Int?
     let devsFetchedAt: Date?
+    var section: String? = nil // a key of NowResponse.sections
+}
+
+struct StorySection: Codable, Hashable, Sendable {
+    let key: String
+    let label: String
 }
 
 struct NowResponse: Codable, Sendable {
     let outlets: Int
     let stories: [NowStory]
+    var sections: [StorySection]? = nil // present once the server classifies stories
 }
 
 struct Repeat: Codable, Hashable, Sendable {
@@ -43,6 +51,7 @@ struct Development: Codable, Identifiable, Hashable, Sendable {
     let summary: String? // the publisher's lead, absent when it only repeats the title
     let source: String
     var sourceId: String? = nil // sources.json id, for the referral count
+    var line: String? = nil // what this development added, as Claude wrote it
     let url: String?
     let at: Date
     let fetchedAt: Date

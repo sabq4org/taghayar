@@ -7,6 +7,7 @@
 //                           follow alerts (Web Push); off until set and db/schema_push.sql is applied
 //   APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, APNS_KEY (.p8 text) or APNS_KEY_FILE (path)
 //                           follow alerts for the iOS app; off until set and db/schema_apns.sql is applied
+//   ANTHROPIC_API_KEY       «الجديد» lines and sections by Claude; off until set and db/schema_llm.sql is applied
 //   METRICS_KEY             opens /internal/metrics?key=…; trial counters are on once db/schema_metrics.sql is applied
 // Until the database answers and db/schema.sql has been applied, the server keeps
 // serving the original static demo, so deploying this never takes the site down.
@@ -22,6 +23,7 @@ import { esc, layout, movingPage, storyPage, archivePage, developmentsOf, safeHr
 import { posTablesReady, loadSpending } from "./lib/pos-db.js";
 import { spendingPage, cityPage, cityKeys } from "./lib/pos-views.js";
 import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
+import { llmCaller, llmTablesReady, enrichDue, enrichMoving, enrichStory, SECTIONS } from "./lib/llm.js";
 import { cleanEvent, countEvent, metricsTablesReady, metricsReport, metricsPage } from "./lib/metrics.js";
 import { cleanToken, followApns, followApnsMany, unfollowApns, removeApnsDevice, followedApns, apnsTablesReady, sendApnsDue, apnsSender } from "./lib/apns.js";
 
@@ -111,16 +113,18 @@ const JSON_TYPE = "application/json; charset=utf-8";
 const iso = (d) => new Date(d).toISOString();
 
 // JSON for the iOS app, built from the same queries as the web pages.
-export function appNow(stories, outlets) {
+export function appNow(stories, outlets, sections = null) {
   return {
     outlets,
+    ...(sections ? { sections: Object.entries(sections).map(([key, label]) => ({ key, label })) } : {}),
     stories: stories.map((s) => ({
       id: String(s.id),
       title: s.title,
       outlets: s.outlets,
       developments: s.developments,
       recentDevs: s.recent_devs,
-      latest: { id: String(s.latest_id), title: s.latest_title, source: s.latest_source, at: iso(s.latest_at), fetchedAt: iso(s.latest_fetched_at) },
+      latest: { id: String(s.latest_id), title: s.latest_title, line: s.latest_line ?? null, source: s.latest_source, at: iso(s.latest_at), fetchedAt: iso(s.latest_fetched_at) },
+      section: s.section ?? null,
       hourly: s.hourly,
       lastDevelopmentAt: iso(s.last_development_at),
       createdAt: iso(s.created_at),
@@ -173,12 +177,14 @@ export function appStoryJson({ story, articles }) {
   return {
     id: String(story.id),
     title: story.title,
+    section: story.section ?? null,
     createdAt: iso(story.created_at),
     outlets: new Set(articles.map((a) => a.source_id)).size,
     developments: developmentsOf(articles).map((d) => ({
       id: String(d.id),
       title: d.title,
       summary: appSummary(d.summary, d.title),
+      line: d.new_line ?? null,
       source: d.source_name,
       sourceId: d.source_id,
       url: link(d.url),
@@ -242,13 +248,14 @@ export function clientIp(req) {
 }
 
 // `db` may be a pool or a function returning the pool once the schema is ready.
-export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false, apns = () => false, metrics = () => false, metricsKey = "" }) {
+export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false, apns = () => false, metrics = () => false, metricsKey = "", llm = () => false }) {
   const origin = String(baseUrl || "https://taghayar.com").replace(/\/+$/, "");
   const allowReport = rateLimiter(10, 60_000);
   const allowPush = rateLimiter(60, 60_000);
   const apnsOn = typeof apns === "function" ? apns : () => apns;
   const pushOn = typeof push === "function" ? push : () => push;
   const metricsOn = typeof metrics === "function" ? metrics : () => metrics;
+  const llmOn = typeof llm === "function" ? llm : () => llm;
   const allowEvent = rateLimiter(120, 60_000);
   const getDb = typeof db === "function" ? db : () => db;
   const spendingOn = typeof spending === "function" ? spending : () => spending;
@@ -327,8 +334,15 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       const now = clock();
 
       if (isRead && p === "/") {
-        const [stories, outlets] = await Promise.all([movingNow(db, now), sourceCount(db)]);
-        return send(res, 200, movingPage({ stories, outlets, now, baseUrl: origin }), undefined, { "cache-control": "no-cache" });
+        const [all, outlets] = await Promise.all([movingNow(db, now), sourceCount(db)]);
+        const section = url.searchParams.get("section") || "";
+        if (section && (!llmOn() || !Object.hasOwn(SECTIONS, section))) {
+          return send(res, 301, "", "text/plain; charset=utf-8", { location: "/" });
+        }
+        if (llmOn()) await enrichMoving(db, all);
+        const stories = section ? all.filter((s) => s.section === section) : all;
+        const page = movingPage({ stories, allStories: all, outlets, now, baseUrl: origin, sections: llmOn() ? SECTIONS : null, section });
+        return send(res, 200, page, undefined, { "cache-control": "no-cache" });
       }
       if (isRead && p === "/archive") {
         const pageParam = url.searchParams.get("page");
@@ -378,6 +392,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         if (!found || !found.articles.length) {
           return send(res, 404, messagePage({ title: "لم نجد هذه القصة", text: "قد يكون الرابط غير صحيح.", outlets }));
         }
+        if (llmOn()) await enrichStory(db, found);
         return send(res, 200, storyPage({ ...found, outlets, now, baseUrl: origin }), undefined, { "cache-control": "no-cache" });
       }
       if (isRead && p === "/api/stories") {
@@ -390,7 +405,8 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       }
       if (isRead && p === "/api/app/now") {
         const [stories, outlets] = await Promise.all([movingNow(db, now), sourceCount(db)]);
-        return send(res, 200, JSON.stringify(appNow(stories, outlets)), JSON_TYPE, { "cache-control": "no-store" });
+        if (llmOn()) await enrichMoving(db, stories);
+        return send(res, 200, JSON.stringify(appNow(stories, outlets, llmOn() ? SECTIONS : null)), JSON_TYPE, { "cache-control": "no-store" });
       }
       if (isRead && p === "/api/app/archive") {
         const pageParam = url.searchParams.get("page") ?? "1";
@@ -404,6 +420,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       if (isRead && appStory) {
         const found = await storyWithArticles(db, appStory[1], now);
         if (!found || !found.articles.length) return send(res, 404, "{}", JSON_TYPE, { "cache-control": "no-store" });
+        if (llmOn()) await enrichStory(db, found);
         return send(res, 200, JSON.stringify(appStoryJson(found)), JSON_TYPE, { "cache-control": "no-store" });
       }
       if (req.method === "POST" && p === "/api/app/event") {
@@ -516,8 +533,9 @@ async function main() {
   let pushSend = null; // set once db/schema_push.sql is applied and VAPID keys exist
   let apnsSend = null; // set once db/schema_apns.sql is applied and the APNs keys exist
   let metricsOn = false; // true once db/schema_metrics.sql is applied
+  let llmCall = null; // set once db/schema_llm.sql is applied and ANTHROPIC_API_KEY exists
   const server = http.createServer(
-    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), apns: () => Boolean(apnsSend), metrics: () => metricsOn, metricsKey: process.env.METRICS_KEY || "", baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
+    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), apns: () => Boolean(apnsSend), metrics: () => metricsOn, llm: () => Boolean(llmCall), metricsKey: process.env.METRICS_KEY || "", baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
   );
   server.listen(port, () => console.log(`listening on ${port}`));
   if (!pool) {
@@ -532,6 +550,14 @@ async function main() {
       console.log(JSON.stringify({ level: "info", event: "collect", ...r }));
     } catch (err) {
       console.error(JSON.stringify({ level: "error", event: "collect", message: err.message }));
+    }
+    if (llmCall) {
+      try {
+        const r = await enrichDue(pool, { call: llmCall });
+        if (r.lines || r.sections || r.failed) console.log(JSON.stringify({ level: "info", event: "llm", ...r }));
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event: "llm", message: err.message }));
+      }
     }
     for (const [event, send, run] of [["push", pushSend, sendDue], ["apns", apnsSend, sendApnsDue]]) {
       if (!send) continue;
@@ -646,6 +672,14 @@ async function main() {
       watchSpending();
       watchPush();
       watchApns();
+      Promise.all([llmCaller(), llmTablesReady(pool)])
+        .then(([caller, ok]) => {
+          if (caller && ok) {
+            llmCall = caller;
+            console.log("llm tables ready: «الجديد» lines and sections enabled");
+          }
+        })
+        .catch((err) => console.error(JSON.stringify({ level: "error", event: "llm-check", message: err.message })));
       metricsTablesReady(pool)
         .then((ok) => {
           metricsOn = ok;
