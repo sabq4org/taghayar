@@ -18,10 +18,8 @@ final class AppModel {
     /// it waits behind the «قصص جديدة» pill so the page does not jump under the reader.
     var pendingFeed: NowResponse?
     var pendingNewCount = 0
-    var pendingOnlyNew = true // every waiting change is a new story, none an update
-    /// What changed with the last refresh, marked on the cards and lifted to the top until the next one.
-    var freshStoryIds: Set<String> = []   // stories that were not in the feed before
-    var updatedStoryIds: Set<String> = [] // stories with a development the reader has not seen
+    /// Stories that arrived with the last refresh, marked «جديدة» until the next one.
+    var freshStoryIds: Set<String> = []
 
     // Follows («أتابعها»), newest follow first, with their latest developments
     private(set) var follows: [String] = SharedStore.follows
@@ -53,14 +51,16 @@ final class AppModel {
             feedUpdatedAt = now
             feedError = false
             feedStale = false
-            let change = Self.changes(in: fresh, comparedTo: feed)
-            let waiting = change.new.count + change.updated.count
-            if quietly, feed != nil, waiting > 0 {
+            let known = Set((feed?.stories ?? []).map(\.id))
+            let added = fresh.stories.filter { !known.contains($0.id) }.count
+            if quietly, feed != nil, added > 0 {
                 pendingFeed = fresh
-                pendingNewCount = waiting
-                pendingOnlyNew = change.updated.isEmpty
+                pendingNewCount = added
             } else {
-                show(fresh, change: feed == nil ? (new: [], updated: []) : change)
+                freshStoryIds = feed == nil ? [] : Self.newIds(in: fresh, comparedTo: feed)
+                feed = fresh
+                pendingFeed = nil
+                pendingNewCount = 0
             }
         } catch {
             feedError = feed == nil
@@ -71,33 +71,15 @@ final class AppModel {
     /// The pill was tapped: show the waiting feed.
     func showPendingFeed() {
         guard let pendingFeed else { return }
-        show(pendingFeed, change: Self.changes(in: pendingFeed, comparedTo: feed))
-    }
-
-    /// New stories first, then stories with a new development, then the rest in the server's order.
-    private func show(_ fresh: NowResponse, change: (new: Set<String>, updated: Set<String>)) {
-        let rank = { (s: NowStory) -> Int in change.new.contains(s.id) ? 0 : change.updated.contains(s.id) ? 1 : 2 }
-        let stories = fresh.stories.enumerated()
-            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
-            .map(\.element)
-        feed = NowResponse(outlets: fresh.outlets, stories: stories, sections: fresh.sections)
-        freshStoryIds = change.new
-        updatedStoryIds = change.updated
-        pendingFeed = nil
+        freshStoryIds = Self.newIds(in: pendingFeed, comparedTo: feed)
+        feed = pendingFeed
+        self.pendingFeed = nil
         pendingNewCount = 0
     }
 
-    private static func changes(in fresh: NowResponse, comparedTo old: NowResponse?) -> (new: Set<String>, updated: Set<String>) {
-        let before = Dictionary((old?.stories ?? []).map { ($0.id, $0.latest.id) }, uniquingKeysWith: { a, _ in a })
-        var new = Set<String>(), updated = Set<String>()
-        for s in fresh.stories {
-            if let latest = before[s.id] {
-                if latest != s.latest.id { updated.insert(s.id) }
-            } else {
-                new.insert(s.id)
-            }
-        }
-        return (new, updated)
+    private static func newIds(in fresh: NowResponse, comparedTo old: NowResponse?) -> Set<String> {
+        let known = Set((old?.stories ?? []).map(\.id))
+        return Set(fresh.stories.map(\.id).filter { !known.contains($0) })
     }
 
     // MARK: Read line
