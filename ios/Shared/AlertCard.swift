@@ -34,7 +34,7 @@ struct AlertCard: View {
                         Text(Words.clock(was.at, now: now)).font(.plex(11.5, bold: true, relativeTo: .caption2))
                     }
                     .foregroundStyle(Theme.muted)
-                    Text(was.title).font(.plex(14, relativeTo: .subheadline)).foregroundStyle(Theme.earlierAlertText)
+                    Text(was.line ?? was.title).font(.plex(14, relativeTo: .subheadline)).foregroundStyle(Theme.earlierAlertText)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(was.source).font(.plex(12, relativeTo: .caption)).foregroundStyle(Theme.muted)
                 }
@@ -64,7 +64,7 @@ struct AlertCard: View {
                     ForEach(Array(new.prefix(3).enumerated()), id: \.element.id) { i, d in
                         if i > 0 { Divider().overlay(Theme.rule) }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(d.title).font(.plex(14, bold: true, relativeTo: .subheadline)).foregroundStyle(Theme.ink)
+                            Text(d.line ?? d.title).font(.plex(14, bold: true, relativeTo: .subheadline)).foregroundStyle(Theme.ink)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text("\(d.source) · \(Words.clock(d.at, now: now))")
                                 .font(.plex(12, relativeTo: .caption)).foregroundStyle(Theme.muted)
