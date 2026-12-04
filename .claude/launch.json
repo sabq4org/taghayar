@@ -55,6 +55,22 @@
         "127.0.0.1"
       ],
       "port": 4191
+    },
+    {
+      "name": "taghayar-app-api",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "server.js"
+      ],
+      "port": 4195,
+      "autoPort": false,
+      "env": {
+        "PORT": "4195",
+        "DATABASE_URL": "postgres://taghayar@127.0.0.1:5499/taghayar",
+        "BASE_URL": "http://localhost:4195",
+        "COLLECT_EVERY_MINUTES": "5",
+        "POS_EVERY_HOURS": "0"
+      }
     }
   ]
 }

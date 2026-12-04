@@ -5,6 +5,8 @@
 //   COLLECT_EVERY_MINUTES   collector interval, default 5; 0 turns it off
 //   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
 //                           follow alerts (Web Push); off until set and db/schema_push.sql is applied
+//   APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, APNS_KEY (.p8 text) or APNS_KEY_FILE (path)
+//                           follow alerts for the iOS app; off until set and db/schema_apns.sql is applied
 // Until the database answers and db/schema.sql has been applied, the server keeps
 // serving the original static demo, so deploying this never takes the site down.
 import http from "node:http";
@@ -15,10 +17,11 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createPool, movingNow, storyWithArticles, developmentsFor, addReport, sourceCount, upsertSources, indexableStories, archiveStories } from "./lib/db.js";
 import { collectOnce } from "./lib/collector.js";
-import { movingPage, storyPage, archivePage, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey, sitemapXml, rssXml, STORY_MIN_OUTLETS } from "./lib/views.js";
+import { movingPage, storyPage, archivePage, developmentsOf, safeHref, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey, sitemapXml, rssXml, STORY_MIN_OUTLETS } from "./lib/views.js";
 import { posTablesReady, loadSpending } from "./lib/pos-db.js";
 import { spendingPage, cityPage, cityKeys } from "./lib/pos-views.js";
 import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
+import { cleanToken, followApns, followApnsMany, unfollowApns, removeApnsDevice, followedApns, apnsTablesReady, sendApnsDue, apnsSender } from "./lib/apns.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -102,6 +105,57 @@ function send(res, status, body, type = "text/html; charset=utf-8", extra = {}) 
   res.end(res.req.method === "HEAD" ? undefined : payload);
 }
 
+const JSON_TYPE = "application/json; charset=utf-8";
+const iso = (d) => new Date(d).toISOString();
+
+// JSON for the iOS app, built from the same queries as the web pages.
+export function appNow(stories, outlets) {
+  return {
+    outlets,
+    stories: stories.map((s) => ({
+      id: String(s.id),
+      title: s.title,
+      outlets: s.outlets,
+      developments: s.developments,
+      recentDevs: s.recent_devs,
+      latest: { id: String(s.latest_id), title: s.latest_title, source: s.latest_source, at: iso(s.latest_at), fetchedAt: iso(s.latest_fetched_at) },
+      hourly: s.hourly,
+      lastDevelopmentAt: iso(s.last_development_at),
+    })),
+  };
+}
+
+// The publisher's own lead, as the feed gave it: whitespace folded, clipped at a word,
+// and dropped when it only repeats the headline.
+export function appSummary(summary, title, max = 320) {
+  const s = String(summary ?? "").replace(/\s+/g, " ").trim();
+  if (!s || s === String(title ?? "").trim()) return null;
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const sp = cut.lastIndexOf(" ");
+  return `${(sp > max * 0.6 ? cut.slice(0, sp) : cut).trim()}…`;
+}
+
+export function appStoryJson({ story, articles }) {
+  const link = (u) => safeHref(u) || null;
+  return {
+    id: String(story.id),
+    title: story.title,
+    createdAt: iso(story.created_at),
+    outlets: new Set(articles.map((a) => a.source_id)).size,
+    developments: developmentsOf(articles).map((d) => ({
+      id: String(d.id),
+      title: d.title,
+      summary: appSummary(d.summary, d.title),
+      source: d.source_name,
+      url: link(d.url),
+      at: iso(d.published_at),
+      fetchedAt: iso(d.fetched_at),
+      repeats: d.repeats.map((r) => ({ source: r.source_name, url: link(r.url), at: iso(r.published_at) })),
+    })),
+  };
+}
+
 // Small per-IP limit for the write endpoint.
 function rateLimiter(limit, windowMs) {
   const hits = new Map();
@@ -153,10 +207,11 @@ export function clientIp(req) {
 }
 
 // `db` may be a pool or a function returning the pool once the schema is ready.
-export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false }) {
+export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false, apns = () => false }) {
   const origin = String(baseUrl || "https://taghayar.com").replace(/\/+$/, "");
   const allowReport = rateLimiter(10, 60_000);
   const allowPush = rateLimiter(60, 60_000);
+  const apnsOn = typeof apns === "function" ? apns : () => apns;
   const pushOn = typeof push === "function" ? push : () => push;
   const getDb = typeof db === "function" ? db : () => db;
   const spendingOn = typeof spending === "function" ? spending : () => spending;
@@ -222,6 +277,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         return send(res, 200, `User-agent: *\nDisallow: /api/\nDisallow: /healthz\nSitemap: ${origin}/sitemap.xml\n`, "text/plain; charset=utf-8");
       }
       if (!db) {
+        if (isRead && p.startsWith("/api/app/")) return send(res, 503, "{}", JSON_TYPE, { "cache-control": "no-store" });
         if (isRead && (p === "/sitemap.xml" || p === "/rss.xml")) {
           return send(res, 503, "", "text/plain; charset=utf-8", { "retry-after": "60", "cache-control": "no-store" });
         }
@@ -295,6 +351,16 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         const rows = await developmentsFor(db, ids, now);
         return send(res, 200, JSON.stringify(rows), "application/json; charset=utf-8", { "cache-control": "no-store" });
       }
+      if (isRead && p === "/api/app/now") {
+        const [stories, outlets] = await Promise.all([movingNow(db, now), sourceCount(db)]);
+        return send(res, 200, JSON.stringify(appNow(stories, outlets)), JSON_TYPE, { "cache-control": "no-store" });
+      }
+      const appStory = p.match(/^\/api\/app\/story\/(\d{1,15})$/);
+      if (isRead && appStory) {
+        const found = await storyWithArticles(db, appStory[1], now);
+        if (!found || !found.articles.length) return send(res, 404, "{}", JSON_TYPE, { "cache-control": "no-store" });
+        return send(res, 200, JSON.stringify(appStoryJson(found)), JSON_TYPE, { "cache-control": "no-store" });
+      }
       const reportMatch = p.match(/^\/api\/stories\/(\d{1,15})\/report$/);
       if (req.method === "POST" && reportMatch) {
         if (!allowReport(clientIp(req))) return send(res, 429, "", "text/plain");
@@ -331,7 +397,38 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         await unfollowStory(db, sub, storyId);
         return send(res, 204, "", "text/plain");
       }
-      if (!isRead && !reportMatch && !pushMatch) return send(res, 405, "", "text/plain", { allow: "GET, HEAD" });
+      const apnsMatch = p.match(/^\/api\/apns\/(follow|unfollow|unsubscribe|status)$/);
+      if (req.method === "POST" && apnsMatch) {
+        if (!apnsOn()) return send(res, 404, "", "text/plain");
+        if (!allowPush(clientIp(req))) return send(res, 429, "", "text/plain");
+        const body = await readJson(req);
+        const token = cleanToken(body?.token);
+        if (!token || typeof body.sandbox !== "boolean") return send(res, 400, "", "text/plain");
+        const dev = { token, sandbox: body.sandbox };
+        const action = apnsMatch[1];
+        if (action === "unsubscribe") {
+          await removeApnsDevice(db, token);
+          return send(res, 204, "", "text/plain");
+        }
+        if (action === "status") {
+          return send(res, 200, JSON.stringify({ stories: await followedApns(db, dev) }), JSON_TYPE, { "cache-control": "no-store" });
+        }
+        if (action === "follow" && Array.isArray(body.storyIds)) {
+          const ids = body.storyIds.map(String);
+          if (!ids.length || ids.length > 100 || !ids.every((id) => /^\d{1,15}$/.test(id))) return send(res, 400, "", "text/plain");
+          await followApnsMany(db, dev, [...new Set(ids)]);
+          return send(res, 204, "", "text/plain");
+        }
+        const storyId = String(body.storyId ?? "");
+        if (!/^\d{1,15}$/.test(storyId)) return send(res, 400, "", "text/plain");
+        if (action === "follow") {
+          const ok = await followApns(db, dev, storyId);
+          return send(res, ok ? 204 : 404, "", "text/plain");
+        }
+        await unfollowApns(db, dev, storyId);
+        return send(res, 204, "", "text/plain");
+      }
+      if (!isRead && !reportMatch && !pushMatch && !apnsMatch) return send(res, 405, "", "text/plain", { allow: "GET, HEAD" });
       return send(res, 404, messagePage({ title: "لم نجد هذه الصفحة", text: "قد يكون الرابط غير صحيح." }));
     } catch (err) {
       console.error(JSON.stringify({ level: "error", path: p, message: err.message }));
@@ -356,8 +453,9 @@ async function main() {
   const port = Number(process.env.PORT) || 8080;
   let spending = false; // true once db/schema_pos.sql has been applied
   let pushSend = null; // set once db/schema_push.sql is applied and VAPID keys exist
+  let apnsSend = null; // set once db/schema_apns.sql is applied and the APNs keys exist
   const server = http.createServer(
-    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
+    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), apns: () => Boolean(apnsSend), baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
   );
   server.listen(port, () => console.log(`listening on ${port}`));
   if (!pool) {
@@ -373,12 +471,14 @@ async function main() {
     } catch (err) {
       console.error(JSON.stringify({ level: "error", event: "collect", message: err.message }));
     }
-    if (!pushSend) return;
-    try {
-      const r = await sendDue(pool, { send: pushSend });
-      if (r.sent || r.failed || r.removed || r.expired) console.log(JSON.stringify({ level: "info", event: "push", ...r }));
-    } catch (err) {
-      console.error(JSON.stringify({ level: "error", event: "push", message: err.message }));
+    for (const [event, send, run] of [["push", pushSend, sendDue], ["apns", apnsSend, sendApnsDue]]) {
+      if (!send) continue;
+      try {
+        const r = await run(pool, { send });
+        if (r.sent || r.failed || r.removed || r.expired) console.log(JSON.stringify({ level: "info", event, ...r }));
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event, message: err.message }));
+      }
     }
   };
   // Follow alerts: on once their tables exist and the VAPID keys are set.
@@ -394,6 +494,29 @@ async function main() {
         return true;
       } catch (err) {
         console.error(JSON.stringify({ level: "error", event: "push-check", message: err.message }));
+        return false;
+      }
+    };
+    check().then((ok) => {
+      if (ok) return;
+      const timer = setInterval(async () => {
+        if (await check()) clearInterval(timer);
+      }, 300_000);
+      timer.unref();
+    });
+  };
+  // iOS app alerts: same pattern, on once the tables exist and the APNs keys are set.
+  const watchApns = () => {
+    const check = async () => {
+      try {
+        const sender = await apnsSender();
+        if (!sender) return true; // no keys: nothing to wait for
+        if (!(await apnsTablesReady(pool))) return false;
+        apnsSend = sender;
+        console.log("apns tables ready: iOS follow alerts enabled");
+        return true;
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event: "apns-check", message: err.message }));
         return false;
       }
     };
@@ -459,6 +582,7 @@ async function main() {
       }
       watchSpending();
       watchPush();
+      watchApns();
       return true;
     } catch (err) {
       console.error(JSON.stringify({ level: "error", event: "startup", message: err.message }));
