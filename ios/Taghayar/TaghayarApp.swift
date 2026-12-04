@@ -77,12 +77,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         guard let payload = AlertPayload(userInfo: response.notification.request.content.userInfo) else { return }
         switch response.actionIdentifier {
         case AlertAction.read:
+            API.count("dev_read")
             if let upTo = payload.newestFetch { model.markRead(payload.storyId, upTo: upTo) }
         case AlertAction.stop:
             await model.unfollowNow(payload.storyId)
         case UNNotificationDismissActionIdentifier:
             break
         default: // tap, or «افتح عند ما استجد»
+            API.count("alert_opened")
             model.reloadFromStore()
             model.open(storyId: payload.storyId)
         }

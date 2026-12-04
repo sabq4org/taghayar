@@ -57,6 +57,18 @@ struct API {
         return (response as? HTTPURLResponse)?.statusCode == 204
     }
 
+    /// One trial counter (lib/metrics.js): the kind of event, never the reader or the story.
+    /// Fire and forget; a lost count costs nothing.
+    static func count(_ kind: String, outlet: String? = nil) {
+        var body: [String: String] = ["kind": kind, "platform": "ios"]
+        if let outlet { body["outlet"] = outlet }
+        var req = URLRequest(url: base.appending(path: "api/app/event"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        Task.detached { _ = try? await URLSession.shared.data(for: req) }
+    }
+
     static func storyPage(_ id: String) -> URL { base.appending(path: "story/\(id)") }
     static var spendingPage: URL { base.appending(path: "spending") }
 

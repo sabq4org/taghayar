@@ -139,12 +139,26 @@
     slot.hidden = !html;
   }
 
+  // Trial counters (lib/metrics.js): a kind of event and nothing about the reader.
+  function count(kind, extra) {
+    try {
+      const body = new Blob([JSON.stringify({ kind, platform: "web", ...extra })], { type: "application/json" });
+      navigator.sendBeacon("/api/app/event", body);
+    } catch {}
+  }
+  if (/^\/story\/\d+$/.test(location.pathname)) count("story_opened");
+  document.addEventListener("click", (event) => {
+    const out = event.target.closest("a[data-outlet]");
+    if (out) count("source_clicked", { outlet: out.dataset.outlet });
+  });
+
   document.addEventListener("click", async (event) => {
     const btn = event.target.closest("[data-follow]");
     if (btn) {
       const id = btn.dataset.follow;
       const on = !(id in follows);
       if (on) follows[id] = Number(btn.dataset.latest) || Date.now();
+      if (on) count("followed");
       else delete follows[id];
       save(follows);
       document.querySelectorAll(`[data-follow="${CSS.escape(id)}"]`).forEach(paintButton);

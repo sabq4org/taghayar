@@ -115,6 +115,7 @@ final class AppModel {
         SharedStore.follows = follows
         SharedStore.markRead(id, upTo: newest ?? .now)
         readVersion += 1
+        API.count("followed")
         if let token = deviceToken { Task { await API.alerts("follow", token: token, storyId: id) } }
         Task { await loadFollowed() }
         if alertStatus == .notDetermined && !SharedStore.askedForAlerts { askForAlerts = true }
