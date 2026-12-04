@@ -76,3 +76,22 @@ test("spending: storage, revisions and pages", { skip: !url && "TEST_DATABASE_UR
     await db.end();
   }
 });
+
+test("withLock: one holder at a time, released when the run ends", { skip: !url && "TEST_DATABASE_URL not set" }, async () => {
+  const { withLock } = await import("../lib/db.js");
+  const db = createPool(url);
+  try {
+    let inner;
+    const outer = await withLock(db, 991, async () => {
+      inner = await withLock(db, 991, async () => "should not run");
+      return "ran";
+    });
+    assert.deepEqual(outer, { locked: true, result: "ran" });
+    assert.deepEqual(inner, { locked: false });
+    assert.deepEqual(await withLock(db, 991, async () => 1), { locked: true, result: 1 }, "released afterwards");
+    await assert.rejects(withLock(db, 991, async () => { throw new Error("boom"); }), /boom/);
+    assert.deepEqual(await withLock(db, 991, async () => 2), { locked: true, result: 2 }, "released after a failure");
+  } finally {
+    await db.end();
+  }
+});
