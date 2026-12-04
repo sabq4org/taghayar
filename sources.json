@@ -1,4 +1,5 @@
 [
+  { "id": "spa", "name": "واس", "feed_url": "https://portalapi.spa.gov.sa/api/v1/news?by_latest=1&limit=50&w_content=1", "homepage": "https://www.spa.gov.sa" },
   { "id": "sabq", "name": "سبق", "feed_url": "https://sabq.org/api/rss/articles", "homepage": "https://sabq.org" },
   { "id": "okaz", "name": "عكاظ", "feed_url": "https://www.okaz.com.sa/rssFeed/0", "homepage": "https://www.okaz.com.sa" },
   { "id": "alwatan", "name": "الوطن", "feed_url": "https://www.alwatan.com.sa/rssFeed/1", "homepage": "https://www.alwatan.com.sa" },

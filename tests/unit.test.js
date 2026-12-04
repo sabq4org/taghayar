@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { decodeEntities, plainText, normalize, tokens } from "../lib/text.js";
-import { parseFeed, safeUrl } from "../lib/feeds.js";
+import { parseFeed, safeUrl, parseSpaNews, isSpaFeed } from "../lib/feeds.js";
 import { assign, isDevelopment } from "../lib/cluster.js";
 import { esc, counted, outletsText, developmentsOf, storyPage, movingPage, followingPage, messagePage, sitemapXml, jsonLd, ago } from "../lib/views.js";
 
@@ -53,6 +53,28 @@ test("Atom entries are parsed", () => {
   const [item] = parseFeed(xml);
   assert.equal(item.url, "https://example.com/x");
   assert.equal(item.guid, "tag:1");
+});
+
+test("SPA (واس) news JSON: section label and dateline dropped, Arabic only, safe ids", () => {
+  const json = JSON.stringify({ data: [
+    { uuid: "N2742911", locale: "ar", title: "سياسي / اهتمامات الصحف السودانية", published_at: 1796365844,
+      content: "الخرطوم 24 جمادى الآخرة 1448 هـ الموافق  04 ديسمبر 2026 م واس\n    \u200bسلّطت الصحف السودانية الضوء" },
+    { uuid: "N1", locale: "ar", title: "سياحة وترفيه / موسم الرياض", content: "<p>نص بلا تاريخ</p>" },
+    { uuid: "N2", locale: "en", title: "Weather Forecast for Friday", published_at: 1796356504 },
+    { uuid: "../x", locale: "ar", title: "معرّف غير صالح" },
+  ], message: "" });
+  const items = parseSpaNews(json);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].title, "اهتمامات الصحف السودانية");
+  assert.equal(items[0].url, "https://www.spa.gov.sa/N2742911");
+  assert.equal(items[0].guid, "N2742911");
+  assert.equal(items[0].summary, "\u200bسلّطت الصحف السودانية الضوء".replace("\u200b", ""));
+  assert.equal(items[0].publishedAt.toISOString(), "2026-12-04T06:30:44.000Z");
+  assert.equal(items[1].title, "موسم الرياض");
+  assert.equal(items[1].summary, "نص بلا تاريخ");
+  assert.equal(items[1].publishedAt, null);
+  assert.ok(isSpaFeed("https://portalapi.spa.gov.sa/api/v1/news?by_latest=1"));
+  assert.ok(!isSpaFeed("https://sabq.org/api/rss/articles"));
 });
 
 const at = (h) => new Date(Date.UTC(2026, 11, 3, h));
