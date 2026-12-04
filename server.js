@@ -552,7 +552,8 @@ async function main() {
       console.error(JSON.stringify({ level: "error", event: "collect", message: err.message }));
     }
     // A quick pass over the newest developments first, so one Claude finds adds nothing
-    // («لا جديد») is filed as a copy before it can send an alert. Five at most keeps alerts prompt.
+    // («لا جديد») is filed as a copy before it can send an alert. Alerts wait for the rest
+    // (`hold`, lib/push.js) until a later pass checks them.
     if (llmCall) {
       try {
         const r = await enrichDue(pool, { call: llmCall, limit: 5, sections: false });
@@ -564,7 +565,7 @@ async function main() {
     for (const [event, send, run] of [["push", pushSend, sendDue], ["apns", apnsSend, sendApnsDue]]) {
       if (!send) continue;
       try {
-        const r = await run(pool, { send });
+        const r = await run(pool, { send, hold: Boolean(llmCall) });
         if (r.sent || r.failed || r.removed || r.expired) console.log(JSON.stringify({ level: "info", event, ...r }));
         if (metricsOn && r.sent) await countEvent(pool, { kind: "alert_sent", platform: event === "apns" ? "ios" : "web" }, { by: r.sent });
       } catch (err) {
