@@ -69,3 +69,11 @@ test("Claude's verdict decides the tier; the rules decide while a story awaits o
   assert.equal(picked[0].selection.reason, "عملية عسكرية بأرقام");
   assert.deepEqual(selectFeed([match], now, 12, new Map()).map((s) => s.id), [41]);
 });
+
+test("an earlier lead does not carry a story over a latest report about another event", () => {
+  const mix = row(42, "اعتراض صاروخ في الرياض", { latest_title: "الذهب يتراجع مع ارتفاع سعر الدولار", reports: [
+    { title: "اعتراض صاروخ في الرياض", summary: "", source_id: "spa", outlets: 1 },
+    { title: "الذهب يتراجع مع ارتفاع سعر الدولار", summary: "", source_id: "spa", outlets: 1 },
+  ] });
+  assert.equal(selectFeed([mix], now).length, 0);
+});
