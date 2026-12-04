@@ -6,6 +6,8 @@ struct Dev: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let title: String
     var line: String? = nil // «الجديد» as Claude wrote it; absent until written
+    var changeKind: String? = nil
+    var changeLabel: String? = nil
     let source: String
     let at: Date
     let fetchedAt: Date
@@ -14,6 +16,8 @@ struct Dev: Codable, Identifiable, Hashable, Sendable {
 struct NowStory: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let title: String
+    var brief: String? = nil // «الخلاصة الآن» as Claude wrote it; absent until written
+    var keyFact: String? = nil // short anchor fact/figure/date when available
     let outlets: Int
     let developments: Int
     let recentDevs: Int
@@ -58,6 +62,8 @@ struct Development: Codable, Identifiable, Hashable, Sendable {
     let source: String
     var sourceId: String? = nil // sources.json id, for the referral count
     var line: String? = nil // what this development added, as Claude wrote it
+    var changeKind: String? = nil
+    var changeLabel: String? = nil
     let url: String?
     let at: Date
     let fetchedAt: Date
@@ -67,6 +73,9 @@ struct Development: Codable, Identifiable, Hashable, Sendable {
 struct StoryDetail: Codable, Identifiable, Sendable {
     let id: String
     let title: String
+    var brief: String? = nil // living editorial summary of where the story stands now
+    var keyFact: String? = nil
+    var section: String? = nil
     let createdAt: Date
     let outlets: Int
     let developments: [Development] // oldest first
@@ -99,6 +108,8 @@ struct ArchivePage: Codable, Sendable {
         }
         let id: String
         let title: String
+        var brief: String? = nil
+        var keyFact: String? = nil
         let outlets: Int
         let developments: Int
         let createdAt: Date
@@ -110,6 +121,23 @@ struct ArchivePage: Codable, Sendable {
     let totalPages: Int
     let total: Int
     let stories: [Story]
+}
+
+/// /api/app/today: «خلاصة اليوم في دقيقة».
+struct TodayResponse: Codable, Sendable {
+    let date: String
+    let dateLabel: String
+    let outlets: Int
+    let storiesCount: Int
+    let developmentsCount: Int
+    let stories: [NowStory]
+}
+
+/// /api/app/search?q=: Arabic-normalized story search.
+struct SearchResponse: Codable, Sendable {
+    let query: String
+    let total: Int
+    let stories: [ArchivePage.Story]
 }
 
 /// A row of /api/stories?ids= (what «أتابعها» needs): the latest developments, newest first.

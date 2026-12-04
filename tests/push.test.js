@@ -52,6 +52,12 @@ test("push: alert wording for one and several developments", () => {
   ]);
   assert.ok(three.title.startsWith("3 تطورات في: "));
   assert.equal(three.body, "آخرها: ج / سبق، ومصدران آخران");
+  const withLine = composeAlert(
+    { id: 84, title: "عنوان خام", brief_headline: "عنوان تحريري أوضح" },
+    [{ title: "عنوان مصدر", line: "أقر مجلس الوزراء تعديل اللائحة ابتداءً من يناير", source_name: "واس" }],
+  );
+  assert.equal(withLine.title, "تطور في: عنوان تحريري أوضح");
+  assert.equal(withLine.body, "أقر مجلس الوزراء تعديل اللائحة ابتداءً من يناير / واس");
   assert.ok(composeAlert({ id: 1, title: "x".repeat(300) }, [{ title: "y", source_name: "z" }]).title.length < 110);
 });
 

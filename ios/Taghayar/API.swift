@@ -66,6 +66,14 @@ struct API {
         try await get("api/app/archive", query: [URLQueryItem(name: "page", value: String(page))])
     }
 
+    static func today() async throws -> TodayResponse {
+        try await get("api/app/today")
+    }
+
+    static func search(_ query: String) async throws -> SearchResponse {
+        try await get("api/app/search", query: [URLQueryItem(name: "q", value: query)])
+    }
+
     /// «أبلغ عن خبر في غير مكانه», the same endpoint the site uses. True when it was received.
     static func report(storyId: String, articleId: String? = nil) async -> Bool {
         var req = URLRequest(url: base.appending(path: "api/stories/\(storyId)/report"))

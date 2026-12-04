@@ -63,9 +63,17 @@ struct DeltaBox: View {
     let label: String?
     let text: String
     let by: String?
+    var badge: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let badge, !badge.isEmpty {
+                Text(badge)
+                    .font(.plex(11.5, bold: true, relativeTo: .caption2))
+                    .foregroundStyle(Theme.dark)
+                    .padding(.horizontal, 7).padding(.vertical, 1)
+                    .background(Theme.soft, in: RoundedRectangle(cornerRadius: 5))
+            }
             (label.map { Text("\($0) ").bold().foregroundColor(Theme.dark) } ?? Text(""))
                 .font(.plex(15, relativeTo: .subheadline))
             + Text(text).font(.plex(15, relativeTo: .subheadline)).foregroundColor(Theme.ink)

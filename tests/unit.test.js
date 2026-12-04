@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { decodeEntities, plainText, normalize, tokens } from "../lib/text.js";
 import { readPublisherByline, parseFeed, safeUrl, parseSpaNews, isSpaFeed } from "../lib/feeds.js";
 import { assign, isDevelopment } from "../lib/cluster.js";
-import { esc, counted, outletsText, developmentsOf, storyPage, movingPage, archivePage, followingPage, messagePage, sitemapXml, rssXml, jsonLd, ago } from "../lib/views.js";
+import { esc, counted, outletsText, developmentsOf, storyPage, movingPage, todayPage, searchPage, archivePage, followingPage, messagePage, sitemapXml, rssXml, jsonLd, ago } from "../lib/views.js";
+import { searchTerms, searchStories } from "../lib/db.js";
+import { appToday, appSearch } from "../server.js";
 
 test("entities and tags are reduced to plain text", () => {
   assert.equal(decodeEntities("&quot;أ&quot; &#1576; &#x062A; &amp;"), '"أ" ب ت &');
@@ -105,6 +107,49 @@ test("existing stories keep their ids", () => {
     { id: 11, title: "وزير المالية السوري يرفض سداد ديون نظام الأسد لروسيا وإيران", summary: "", publishedAt: at(12) },
   ]);
   assert.equal(r.storyId, 77);
+});
+
+test("anchor check prevents single-linkage story drift via a bridging article", () => {
+  // Real failure mode: a bridging report linking a missile interception to oil prices
+  // must not pull subsequent pure oil/gold market reports into the missile story.
+  const pool = [
+    {
+      id: 1,
+      storyId: 20,
+      title: "السعودية.. اعتراض صاروخ استهدف الرياض وسقوط شظايا على برج",
+      summary: "أعلن الدفاع المدني السعودي اعتراض صاروخ استهدف مدينة الرياض وسقوط شظايا على أحد الأبراج دون إصابات.",
+    },
+    {
+      id: 2,
+      storyId: 20,
+      title: "التحالف يعترض صاروخا نحو الرياض وأسعار النفط تقفز والذهب يرتفع",
+      summary: "ارتفعت أسعار النفط والذهب في الأسواق العالمية عقب اعتراض صاروخ استهدف الرياض وتصاعد التوتر.",
+    },
+  ];
+  const [market, followUp] = assign(pool, [
+    {
+      id: 3,
+      title: "الذهب يتراجع والدولار يهيمن.. والنفط يواصل الانحدار وسط وفرة الإمدادات",
+      summary: "تراجعت أسعار الذهب والنفط في التعاملات العالمية مع صعود الدولار وتوقعات وفرة الإمدادات.",
+      publishedAt: at(13),
+    },
+    {
+      id: 4,
+      title: "الدفاع المدني بالرياض: لا إصابات جراء سقوط شظايا الصاروخ على البرج",
+      summary: "أكد الدفاع المدني مباشرة موقع سقوط الشظايا في الرياض وعدم تسجيل أي إصابات بشرية.",
+      publishedAt: at(14),
+    },
+  ]);
+  assert.equal(market.storyId, null, "unrelated market article must not drift into the missile story");
+  assert.equal(followUp.storyId, 20, "real follow-up connected to the anchor still joins the story");
+});
+
+test("appSummary ends cleanly on a complete sentence before falling back to ellipsis", async () => {
+  const { appSummary } = await import("../lib/views.js");
+  const text = "نشرت جريدة أم القرى اللائحة التنفيذية لنظام المشتريات الحكومية الجديد ويبدأ العمل بها في يناير 2027. وحددت اللائحة مهلًا جديدة لصرف مستحقات المتعاقدين ومنعت الجهات المتأخرة في السداد من الترسية دون موافقة وزارة المالية وفق ضوابط تفصيلية مطولة.";
+  const clipped = appSummary(text, "عنوان مختلف", 150);
+  assert.equal(clipped, "نشرت جريدة أم القرى اللائحة التنفيذية لنظام المشتريات الحكومية الجديد ويبدأ العمل بها في يناير 2027.");
+  assert.ok(!clipped.endsWith("…"));
 });
 
 test("development detection: repeats vs new information", () => {
@@ -441,4 +486,119 @@ test("a story entry says what its report added and keeps what the client script 
   assert.match(html, /<span class="facts">بدأت قبل 56 دقيقة \/ 3 مصادر \/ 3 تطورات<\/span>/);
   assert.match(html, /<ul class="outlets-list"><li>مصدر 2 <span>خبران<\/span><\/li><li>مصدر 4<\/li><li>مصدر 1<\/li><\/ul>/);
   assert.match(html, /<button class="linkish" type="button" data-report="5">أبلغ عن خبر في غير مكانه<\/button>\s*<div class="done" data-report-done/);
+});
+
+test("search matches an editorial brief only after that table exists", async () => {
+  const sqlFor = async (ok) => {
+    let sql = "";
+    const db = {
+      query: async (text) => {
+        sql = text;
+        if (text.includes("to_regclass")) return { rows: [{ ok }] };
+        return { rows: [] };
+      },
+    };
+    await searchStories(db, "المشتريات", new Date("2026-12-04T10:00:00Z"));
+    return sql;
+  };
+  assert.match(await sqlFor(true), /story_briefs/);
+  assert.doesNotMatch(await sqlFor(false), /story_briefs/);
+});
+
+test("searchTerms normalizes Arabic variants, digits, punctuation, and caps length", () => {
+  assert.deepEqual(searchTerms("  حسابُ المواطن — دفعة ١٢! "), ["حساب", "المواطن", "دفعه", "12"]);
+  assert.deepEqual(searchTerms("إقتصاد أرامكو أرامكو"), ["اقتصاد", "ارامكو"]);
+  assert.deepEqual(searchTerms("أ ب ج د ه و ز ح ط ي"), []);
+  assert.equal(searchTerms("واحد اثنان ثلاثة أربعة خمسة ستة سبعة ثمانية").length, 6);
+});
+
+test("todayPage and movingPage render the 60-second briefing cleanly", () => {
+  const now = new Date("2026-12-04T12:00:00Z");
+  const make = (id, extra = {}) => ({
+    id,
+    title: `قصة ${id}`,
+    brief_headline: `عنوان تحريري ${id}`,
+    status_now: `الخلاصة الآن للقصة ${id}.`,
+    key_fact: id === 1 ? "3.4 مليارات ريال" : null,
+    section: "local",
+    created_at: new Date("2026-12-04T09:00:00Z"),
+    last_development_at: now,
+    outlets: 3,
+    developments: id === 1 ? 3 : 1,
+    recent_devs: 1,
+    repeats_since: 0,
+    latest_id: 100 + id,
+    latest_title: `تطور ${id}`,
+    latest_line: id === 1 ? "أُودع الدعم في حسابات المستفيدين." : null,
+    latest_change_kind: id === 1 ? "figure" : null,
+    latest_summary: `ملخص ${id}`,
+    latest_source: "واس",
+    latest_at: now,
+    latest_fetched_at: now,
+    devs_fetched_at: now,
+    hourly: [0, 0, 0, 0, 0, 1],
+    ...extra,
+  });
+  const stories = [make(1), make(2)];
+  const home = movingPage({ stories, allStories: stories, outlets: 17, now, baseUrl: "https://taghayar.com" });
+  assert.match(home, /class="today-strip" href="\/today"/);
+  assert.match(home, /خلاصة اليوم في دقيقة/);
+  const singleHome = movingPage({ stories: [make(1)], allStories: [make(1)], outlets: 17, now, baseUrl: "https://taghayar.com" });
+  assert.doesNotMatch(singleHome, /class="today-strip"/);
+
+  const html = todayPage({ stories, outlets: 17, now, baseUrl: "https://taghayar.com" });
+  assert.match(html, /<h1>خلاصة اليوم في دقيقة<\/h1>/);
+  assert.match(html, /<div class="brief-num" aria-hidden="true">01<\/div>/);
+  assert.match(html, /<div class="brief-num" aria-hidden="true">02<\/div>/);
+  assert.match(html, /عنوان تحريري 1/);
+  assert.match(html, /3\.4 مليارات ريال/);
+  assert.match(html, /الخلاصة الآن للقصة 1\./);
+  assert.match(html, /<span class="delta-kind">أرقام جديدة<\/span>/);
+  assert.match(html, /<link rel="canonical" href="https:\/\/taghayar\.com\/today">/);
+
+  const api = appToday(stories, 17, now);
+  assert.equal(api.date, "2026-12-04");
+  assert.equal(api.storiesCount, 2);
+  assert.equal(api.developmentsCount, 2);
+  assert.equal(api.stories[0].title, "عنوان تحريري 1");
+  assert.equal(api.stories[0].brief, "الخلاصة الآن للقصة 1.");
+  assert.equal(api.stories[0].keyFact, "3.4 مليارات ريال");
+});
+
+test("searchPage, archivePage search form, and appSearch work cleanly", () => {
+  const now = new Date("2026-12-04T12:00:00Z");
+  const hit = {
+    id: 7,
+    title: "أرامكو تعلن مراجعة أسعار الديزل",
+    brief_headline: "أرامكو تعدّل أسعار الديزل السنوية",
+    status_now: "دخلت الأسعار الجديدة حيز التنفيذ اليوم.",
+    key_fact: "تحديث سنوي",
+    outlets: 4,
+    developments: 2,
+    created_at: new Date("2026-12-04T08:00:00Z"),
+    latest_title: "تفاصيل الأسعار الجديدة",
+    latest_line: "بدأ تطبيق التسعيرة الجديدة في المحطات.",
+    latest_change_kind: "figure",
+    latest_source: "واس",
+    latest_at: now,
+  };
+  const page = searchPage({ query: "ارامكو", stories: [hit], outlets: 17, now, baseUrl: "https://taghayar.com" });
+  assert.match(page, /<meta name="robots" content="noindex">/);
+  assert.match(page, /action="\/search"/);
+  assert.match(page, /أرامكو تعدّل أسعار الديزل السنوية/);
+  assert.match(page, /دخلت الأسعار الجديدة حيز التنفيذ اليوم\./);
+  assert.match(page, /تحديث سنوي/);
+
+  const empty = searchPage({ query: "كلمةغيرموجودة", stories: [], outlets: 17, now, baseUrl: "https://taghayar.com" });
+  assert.match(empty, /لا نتائج لـ «كلمةغيرموجودة»/);
+
+  const arch = archivePage({ stories: [hit], page: 1, totalPages: 1, total: 1, outlets: 17, now, baseUrl: "https://taghayar.com" });
+  assert.match(arch, /<form class="search-form" action="\/search"/);
+
+  const json = appSearch({ query: "ارامكو", stories: [hit] });
+  assert.equal(json.query, "ارامكو");
+  assert.equal(json.total, 1);
+  assert.equal(json.stories[0].title, "أرامكو تعدّل أسعار الديزل السنوية");
+  assert.equal(json.stories[0].brief, "دخلت الأسعار الجديدة حيز التنفيذ اليوم.");
+  assert.equal(json.stories[0].keyFact, "تحديث سنوي");
 });
