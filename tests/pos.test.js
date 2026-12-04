@@ -11,7 +11,7 @@ import {
   slug,
 } from "../lib/pos.js";
 import { buildDataset, overview, cities, activities, monthEndPattern, cityProfile } from "../lib/pos-analytics.js";
-import { spendingPage, cityPage, money, readingSentences, weekRange } from "../lib/pos-views.js";
+import { spendingPage, cityPage, cityKeys, money, readingSentences, weekRange } from "../lib/pos-views.js";
 
 // A pdf.js text item at (x, y).
 const it = (str, x, y) => ({ str, transform: [1, 0, 0, 1, x, y] });
@@ -184,6 +184,19 @@ test("pages render, escape labels and give the waffle exactly 100 squares", () =
   assert.equal(cityPage({ ds, key: "nowhere", outlets: 12, baseUrl: "x" }), null);
   assert.equal(cityPage({ ds, key: "others", outlets: 12, baseUrl: "x" }), null, "the remainder has no page");
   assert.ok(cityProfile(ds, "riyadh").indexed.at(-1).city > 0);
+  // Dataset data for search engines; an unsafe report link is left out.
+  const ld = JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1]);
+  assert.equal(ld["@type"], "Dataset");
+  assert.equal(ld.url, "https://taghayar.com/spending");
+  assert.ok(!("isBasedOn" in ld));
+  const sama = "https://www.sama.gov.sa/en-US/EconomicReports/report.pdf";
+  const withReport = spendingPage({ ds, meta: { latestReport: { url: sama }, reportsCount: 3, revisions: 0 }, outlets: 12, baseUrl: "https://taghayar.com" });
+  assert.equal(JSON.parse(withReport.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1]).isBasedOn, sama);
+  assert.match(ld.temporalCoverage, /^\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}$/);
+  const keys = cityKeys(ds);
+  assert.ok(keys.includes("riyadh"));
+  assert.ok(!keys.includes("others"), "the remainder has no page, so no sitemap entry");
+  for (const key of keys) assert.ok(cityPage({ ds, key, outlets: 12, baseUrl: "x" }), `${key} renders`);
 });
 
 // ---------- review findings ----------

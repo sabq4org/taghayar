@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { decodeEntities, plainText, normalize, tokens } from "../lib/text.js";
 import { parseFeed, safeUrl } from "../lib/feeds.js";
 import { assign, isDevelopment } from "../lib/cluster.js";
-import { esc, counted, outletsText, developmentsOf, storyPage, movingPage, ago } from "../lib/views.js";
+import { esc, counted, outletsText, developmentsOf, storyPage, movingPage, followingPage, messagePage, sitemapXml, jsonLd, ago } from "../lib/views.js";
 
 test("entities and tags are reduced to plain text", () => {
   assert.equal(decodeEntities("&quot;أ&quot; &#1576; &#x062A; &amp;"), '"أ" ب ت &');
@@ -123,6 +123,41 @@ test("pages escape feed text and drop unsafe links", () => {
   assert.ok(empty.includes("لا قصص بعد"));
 });
 
+test("search engines list only stories several outlets covered", () => {
+  const now = new Date("2026-12-03T12:00:00Z");
+  const art = (id, source_id) => ({ id, title: `خبر ${id}`, summary: "", url: "https://example.com/a", published_at: now, fetched_at: now, is_development: id === 1, source_id, source_name: source_id });
+  const page = (articles) => storyPage({ story: { id: 9, title: "قصة" }, articles, outlets: 12, now, baseUrl: "https://taghayar.com" });
+  const single = page([art(1, "a"), art(2, "a")]);
+  assert.ok(single.includes('<meta name="robots" content="noindex">'), "one outlet: noindex");
+  const shared = page([art(1, "a"), art(2, "b")]);
+  assert.ok(!shared.includes('name="robots"'), "two outlets: indexable");
+  assert.ok(shared.includes('<link rel="canonical" href="https://taghayar.com/story/9">'));
+  assert.ok(shared.includes('<meta property="og:url" content="https://taghayar.com/story/9">'));
+  assert.ok(shared.includes('<meta property="og:image" content="https://taghayar.com/static/icon-512.png">'));
+  assert.ok(followingPage({ outlets: 3, baseUrl: "https://taghayar.com" }).includes('content="noindex"'), "personal page");
+  assert.ok(messagePage({ title: "لم نجد هذه الصفحة", text: "x" }).includes('content="noindex"'), "error page");
+});
+
+test("structured data stays valid JSON and cannot close its script block", () => {
+  const evil = '</script><script>alert("x")</script> & "quotes"';
+  const out = jsonLd({ name: evil });
+  assert.ok(!out.includes("</script"));
+  assert.ok(!out.includes("<"));
+  assert.equal(JSON.parse(out).name, evil);
+  const now = new Date("2026-12-03T12:00:00Z");
+  const home = movingPage({ stories: [], outlets: 12, now, baseUrl: "https://taghayar.com" });
+  const block = home.match(/<script type="application\/ld\+json">(.*?)<\/script>/s);
+  assert.ok(block, "home page carries WebSite data");
+  assert.equal(JSON.parse(block[1])["@type"], "WebSite");
+});
+
+test("the sitemap escapes its URLs and writes day-precision lastmod", () => {
+  const xml = sitemapXml([{ loc: "https://taghayar.com/" }, { loc: "https://taghayar.com/story/1?a=1&b=2", lastmod: "2026-12-03T23:30:00Z" }]);
+  assert.ok(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+  assert.ok(xml.includes("<loc>https://taghayar.com/story/1?a=1&amp;b=2</loc><lastmod>2026-12-03</lastmod>"));
+  assert.ok(xml.includes("<url><loc>https://taghayar.com/</loc></url>"));
+});
+
 test("without a database the server keeps serving the static demo and survives odd paths", async () => {
   const { createApp, clientIp } = await import("../server.js");
   const http = await import("node:http");
@@ -144,6 +179,7 @@ test("without a database the server keeps serving the static demo and survives o
     });
     assert.ok(raw >= 400);
     assert.equal((await fetch(`${base}/healthz`)).status, 200, "still alive");
+    assert.match(await (await fetch(`${base}/robots.txt`)).text(), /^Sitemap: https:\/\/taghayar\.com\/sitemap\.xml$/m);
   } finally {
     server.close();
   }

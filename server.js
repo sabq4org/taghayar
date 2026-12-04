@@ -12,11 +12,11 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { createPool, movingNow, storyWithArticles, developmentsFor, addReport, sourceCount, upsertSources } from "./lib/db.js";
+import { createPool, movingNow, storyWithArticles, developmentsFor, addReport, sourceCount, upsertSources, indexableStories } from "./lib/db.js";
 import { collectOnce } from "./lib/collector.js";
-import { movingPage, storyPage, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey } from "./lib/views.js";
+import { movingPage, storyPage, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey, sitemapXml, STORY_MIN_OUTLETS } from "./lib/views.js";
 import { posTablesReady, loadSpending } from "./lib/pos-db.js";
-import { spendingPage, cityPage } from "./lib/pos-views.js";
+import { spendingPage, cityPage, cityKeys } from "./lib/pos-views.js";
 import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -120,6 +120,25 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
   const pushOn = typeof push === "function" ? push : () => push;
   const getDb = typeof db === "function" ? db : () => db;
   const spendingOn = typeof spending === "function" ? spending : () => spending;
+  // The sitemap is rebuilt at most every ten minutes; crawlers fetch it far less often.
+  let sitemapCache = null;
+  const sitemap = async (db, now) => {
+    if (sitemapCache && now - sitemapCache.at < 600_000) return sitemapCache.xml;
+    const urls = [{ loc: `${baseUrl}/` }];
+    if (spendingOn()) {
+      const data = await loadSpending(db);
+      if (data) {
+        urls.push({ loc: `${baseUrl}/spending` });
+        for (const key of cityKeys(data.ds)) urls.push({ loc: `${baseUrl}/spending/city/${key}` });
+      }
+    }
+    for (const s of await indexableStories(db, now, STORY_MIN_OUTLETS)) {
+      urls.push({ loc: `${baseUrl}/story/${s.id}`, lastmod: s.updated_at });
+    }
+    const xml = sitemapXml(urls);
+    sitemapCache = { at: now, xml };
+    return xml;
+  };
 
   return async function handle(req, res) {
     let p = "";
@@ -139,7 +158,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       }
       if (isRead && p === "/healthz") return send(res, 200, "ok", "text/plain; charset=utf-8");
       if (isRead && p === "/robots.txt") {
-        return send(res, 200, `User-agent: *\nDisallow: /api/\n`, "text/plain; charset=utf-8");
+        return send(res, 200, `User-agent: *\nDisallow: /api/\nSitemap: ${baseUrl}/sitemap.xml\n`, "text/plain; charset=utf-8");
       }
       if (!db) {
         if (isRead && DEMO.has(p)) {
@@ -155,7 +174,10 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         return send(res, 200, movingPage({ stories, outlets, now, baseUrl }), undefined, { "cache-control": "no-cache" });
       }
       if (isRead && p === "/following") {
-        return send(res, 200, followingPage({ outlets: await sourceCount(db) }));
+        return send(res, 200, followingPage({ outlets: await sourceCount(db), baseUrl }));
+      }
+      if (isRead && p === "/sitemap.xml") {
+        return send(res, 200, await sitemap(db, now), "application/xml; charset=utf-8", { "cache-control": "public, max-age=600" });
       }
       if (isRead && spendingOn() && (p === "/spending" || p.startsWith("/spending/city/"))) {
         const [data, outlets] = await Promise.all([loadSpending(db), sourceCount(db)]);
