@@ -92,13 +92,15 @@ final class AppModel {
         return feed?.stories.first
     }
 
-    /// Stories in `new` that are not in `old`, and stories in both whose latest development changed.
+    /// Stories in `new` that are not in `old`, and stories in both with a newer latest development.
+    /// Newer, not just different: when the server files a development as a repeat («لا جديد»),
+    /// the latest falls back to an older one, and that is no update.
     private func changes(from old: NowResponse?, to new: NowResponse) -> (added: Set<String>, updated: Set<String>) {
-        let before = Dictionary((old?.stories ?? []).map { ($0.id, $0.latest.id) }, uniquingKeysWith: { a, _ in a })
+        let before = Dictionary((old?.stories ?? []).map { ($0.id, $0.latest) }, uniquingKeysWith: { a, _ in a })
         var added = Set<String>(), updated = Set<String>()
         for s in new.stories {
             if let was = before[s.id] {
-                if was != s.latest.id { updated.insert(s.id) }
+                if was.id != s.latest.id && s.latest.at > was.at { updated.insert(s.id) }
             } else {
                 added.insert(s.id)
             }
