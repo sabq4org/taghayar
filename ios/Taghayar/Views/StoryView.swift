@@ -37,6 +37,7 @@ struct StoryView: View {
         .safeAreaInset(edge: .bottom) {
             if let detail, !newDevs(detail).isEmpty, model.isFollowing(id) {
                 PrimaryButton(title: "قرأت ما استجد") {
+                    API.count("dev_read")
                     if let newest = detail.developments.map(\.fetchedAt).max() {
                         model.markRead(id, upTo: newest)
                     }
@@ -45,7 +46,10 @@ struct StoryView: View {
                 .background(Theme.paper.opacity(0.96))
             }
         }
-        .task { await load() }
+        .task {
+            API.count("story_opened")
+            await load()
+        }
         .refreshable { await load() }
     }
 
@@ -240,7 +244,10 @@ private struct EventView: View {
                 (Text("في ") + Text(dev.source).bold())
                     .font(.plex(14, relativeTo: .subheadline)).foregroundStyle(Theme.ink)
                 if let s = dev.url, let url = URL(string: s) {
-                    Button { openURL(url) } label: {
+                    Button {
+                        if let id = dev.sourceId { API.count("source_clicked", outlet: id) }
+                        openURL(url)
+                    } label: {
                         Text("اقرأ لدى المصدر ↗").font(.plex(14, bold: true, relativeTo: .subheadline)).foregroundStyle(Theme.green)
                     }
                     .buttonStyle(.plain)
@@ -269,7 +276,10 @@ private struct EventView: View {
             if showCopies {
                 ForEach(Array(dev.repeats.enumerated()), id: \.offset) { _, r in
                     Button {
-                        if let s = r.url, let url = URL(string: s) { openURL(url) }
+                        if let s = r.url, let url = URL(string: s) {
+                            if let id = r.sourceId { API.count("source_clicked", outlet: id) }
+                            openURL(url)
+                        }
                     } label: {
                         (Text(r.source).bold().foregroundColor(Theme.green) + Text(r.title.map { ": \($0)" } ?? ""))
                             .font(.plex(13.5, relativeTo: .footnote)).foregroundStyle(Theme.ink)

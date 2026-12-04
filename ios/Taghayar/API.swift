@@ -17,15 +17,28 @@ struct API {
     }()
 
     private static func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        try ISODate.decoder.decode(T.self, from: await raw(path, query: query))
+    }
+
+    private static func raw(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
         var comps = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { comps.queryItems = query }
-        let (data, response) = try await session.data(from: comps.url!)
+        let url = comps.url!
+        // Unstructured on purpose: SwiftUI cancels a pull-to-refresh task as soon as the list it
+        // belongs to redraws, and a cancelled URLSession request would end the refresh empty.
+        let (data, response) = try await Task { try await session.data(from: url) }.value
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else { throw Failure.status(code) }
-        return try ISODate.decoder.decode(T.self, from: data)
+        return data
     }
 
     static func now() async throws -> NowResponse { try await get("api/app/now") }
+
+    /// The feed with its raw bytes, so the app can keep the last copy for when the network is gone.
+    static func nowWithData() async throws -> (NowResponse, Data) {
+        let data = try await raw("api/app/now")
+        return (try ISODate.decoder.decode(NowResponse.self, from: data), data)
+    }
     static func story(_ id: String) async throws -> StoryDetail { try await get("api/app/story/\(id)") }
     static func followed(_ ids: [String]) async throws -> [FollowedRow] {
         guard !ids.isEmpty else { return [] }
@@ -42,6 +55,18 @@ struct API {
         req.httpMethod = "POST"
         guard let (_, response) = try? await session.data(for: req) else { return false }
         return (response as? HTTPURLResponse)?.statusCode == 204
+    }
+
+    /// One trial counter (lib/metrics.js): the kind of event, never the reader or the story.
+    /// Fire and forget; a lost count costs nothing.
+    static func count(_ kind: String, outlet: String? = nil) {
+        var body: [String: String] = ["kind": kind, "platform": "ios"]
+        if let outlet { body["outlet"] = outlet }
+        var req = URLRequest(url: base.appending(path: "api/app/event"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        Task.detached { _ = try? await URLSession.shared.data(for: req) }
     }
 
     static func storyPage(_ id: String) -> URL { base.appending(path: "story/\(id)") }

@@ -51,10 +51,22 @@ struct ArchiveView: View {
         }
     }
 
+    /// Pull to refresh: fetch the first page, then swap it in, so the cards stay on screen
+    /// while it loads and a failed refresh keeps what the reader already had.
     private func reload() async {
-        stories = []
-        page = 0
-        await loadNext()
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let first = try await API.archive(page: 1)
+            stories = first.stories
+            page = first.page
+            totalPages = first.totalPages
+            total = first.total
+            failed = false
+        } catch {
+            failed = stories.isEmpty
+        }
     }
 
     private func loadNext() async {

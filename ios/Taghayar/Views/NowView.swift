@@ -3,13 +3,15 @@ import SwiftUI
 /// «الأخبار التي تتحرك الآن»: the site's home page, card for card.
 struct NowView: View {
     @Environment(AppModel.self) private var model
+    @State private var pulls = 0 // a light tap when a pull-to-refresh lands
 
     var body: some View {
         @Bindable var model = model
         NavigationStack(path: $model.nowPath) {
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    BrandBar()
+                    BrandBar().id(Self.top)
                     Text("الأخبار التي تتحرك الآن")
                         .font(.plex(30, bold: true, relativeTo: .largeTitle))
                         .foregroundStyle(Theme.ink)
@@ -19,6 +21,7 @@ struct NowView: View {
                             .font(.plex(15.5, relativeTo: .body)).foregroundStyle(Theme.muted)
                             .padding(.top, 6)
                     }
+                    UpdatedLine().padding(.top, 8)
                     SinceCard().padding(.top, 18)
                     content.padding(.top, 22)
                 }
@@ -28,15 +31,43 @@ struct NowView: View {
             }
             .background(Theme.paper)
             .refreshable { await refresh() }
+            .overlay(alignment: .top) {
+                if model.pendingNewCount > 0 {
+                    Button {
+                        withAnimation(.snappy) {
+                            model.showPendingFeed()
+                            proxy.scrollTo(Self.top, anchor: .top)
+                        }
+                    } label: {
+                        Label(Words.counted(model.pendingNewCount, ("قصة جديدة", "قصتان جديدتان", "قصص جديدة", "قصة جديدة")),
+                              systemImage: "arrow.up")
+                            .font(.plex(14.5, bold: true, relativeTo: .subheadline))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16).padding(.vertical, 9)
+                            .background(Theme.green, in: Capsule())
+                            .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .accessibilityHint("يعرض القصص الجديدة في أعلى الصفحة")
+                }
+            }
+            .animation(.snappy, value: model.pendingNewCount)
+            .sensoryFeedback(.impact(weight: .light), trigger: pulls)
+            }
             .navigationTitle("يتحرك الآن")
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { StoryView(id: $0) }
         }
     }
 
+    private static let top = "top"
+
     private func refresh() async {
         await model.loadFeed()
         await model.loadFollowed()
+        pulls += 1
     }
 
     @ViewBuilder private var content: some View {
@@ -202,5 +233,31 @@ struct SinceCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title)، \(Words.devs(new.count)) منذ قراءتك")
+    }
+}
+
+/// «حُدّث قبل دقيقتين», or, when the last refresh failed, that the page shows the last copy.
+private struct UpdatedLine: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let at = model.feedUpdatedAt, model.feed != nil {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                HStack(spacing: 6) {
+                    if model.feedStale {
+                        Image(systemName: "wifi.slash").font(.system(size: 12, weight: .semibold))
+                        Text("تعذّر التحديث. هذه آخر نسخة، \(Words.updated(at, now: context.date)).")
+                    } else {
+                        Text(Words.updated(at, now: context.date))
+                    }
+                }
+                .font(.plex(12.5, relativeTo: .caption))
+                .foregroundStyle(model.feedStale ? Theme.ink : Theme.muted)
+                .padding(.horizontal, model.feedStale ? 10 : 0)
+                .padding(.vertical, model.feedStale ? 6 : 0)
+                .background(model.feedStale ? Theme.mint.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityElement(children: .combine)
+            }
+        }
     }
 }

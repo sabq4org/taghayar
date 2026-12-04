@@ -30,6 +30,11 @@ private struct WebPage: UIViewRepresentable {
         web.isOpaque = false
         web.backgroundColor = UIColor(Theme.paper)
         web.navigationDelegate = context.coordinator
+        context.coordinator.web = web
+        // Pull to refresh, as on the other tabs.
+        let refresh = UIRefreshControl()
+        refresh.addTarget(context.coordinator, action: #selector(Coordinator.pulled(_:)), for: .valueChanged)
+        web.scrollView.refreshControl = refresh
         web.load(URLRequest(url: url))
         return web
     }
@@ -39,7 +44,25 @@ private struct WebPage: UIViewRepresentable {
     /// Stays on the spending pages; anything else (a story, a source) opens in Safari.
     final class Coordinator: NSObject, WKNavigationDelegate {
         let home: URL
+        weak var web: WKWebView?
         init(home: URL) { self.home = home }
+
+        @objc func pulled(_ control: UIRefreshControl) {
+            guard let web else { return control.endRefreshing() }
+            web.reload()
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            webView.scrollView.refreshControl?.endRefreshing()
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            webView.scrollView.refreshControl?.endRefreshing()
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            webView.scrollView.refreshControl?.endRefreshing()
+        }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             guard let target = action.request.url else { return .cancel }

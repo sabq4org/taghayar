@@ -7,20 +7,22 @@
 //                           follow alerts (Web Push); off until set and db/schema_push.sql is applied
 //   APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, APNS_KEY (.p8 text) or APNS_KEY_FILE (path)
 //                           follow alerts for the iOS app; off until set and db/schema_apns.sql is applied
+//   METRICS_KEY             opens /internal/metrics?key=…; trial counters are on once db/schema_metrics.sql is applied
 // Until the database answers and db/schema.sql has been applied, the server keeps
 // serving the original static demo, so deploying this never takes the site down.
 import http from "node:http";
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { brotliCompressSync, gzipSync, constants as zlibConstants } from "node:zlib";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createPool, movingNow, storyWithArticles, developmentsFor, addReport, sourceCount, upsertSources, indexableStories, archiveStories } from "./lib/db.js";
 import { collectOnce } from "./lib/collector.js";
-import { movingPage, storyPage, archivePage, developmentsOf, safeHref, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey, sitemapXml, rssXml, STORY_MIN_OUTLETS } from "./lib/views.js";
+import { esc, layout, movingPage, storyPage, archivePage, developmentsOf, safeHref, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey, sitemapXml, rssXml, STORY_MIN_OUTLETS } from "./lib/views.js";
 import { posTablesReady, loadSpending } from "./lib/pos-db.js";
 import { spendingPage, cityPage, cityKeys } from "./lib/pos-views.js";
 import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
+import { cleanEvent, countEvent, metricsTablesReady, metricsReport, metricsPage } from "./lib/metrics.js";
 import { cleanToken, followApns, followApnsMany, unfollowApns, removeApnsDevice, followedApns, apnsTablesReady, sendApnsDue, apnsSender } from "./lib/apns.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -178,10 +180,11 @@ export function appStoryJson({ story, articles }) {
       title: d.title,
       summary: appSummary(d.summary, d.title),
       source: d.source_name,
+      sourceId: d.source_id,
       url: link(d.url),
       at: iso(d.published_at),
       fetchedAt: iso(d.fetched_at),
-      repeats: d.repeats.map((r) => ({ source: r.source_name, title: r.title, url: link(r.url), at: iso(r.published_at) })),
+      repeats: d.repeats.map((r) => ({ source: r.source_name, sourceId: r.source_id, title: r.title, url: link(r.url), at: iso(r.published_at) })),
     })),
     // «من غطّاها»: every article counted per outlet, most first, as the story page shows it.
     outletMix: outletMix(articles),
@@ -239,12 +242,14 @@ export function clientIp(req) {
 }
 
 // `db` may be a pool or a function returning the pool once the schema is ready.
-export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false, apns = () => false }) {
+export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false, apns = () => false, metrics = () => false, metricsKey = "" }) {
   const origin = String(baseUrl || "https://taghayar.com").replace(/\/+$/, "");
   const allowReport = rateLimiter(10, 60_000);
   const allowPush = rateLimiter(60, 60_000);
   const apnsOn = typeof apns === "function" ? apns : () => apns;
   const pushOn = typeof push === "function" ? push : () => push;
+  const metricsOn = typeof metrics === "function" ? metrics : () => metrics;
+  const allowEvent = rateLimiter(120, 60_000);
   const getDb = typeof db === "function" ? db : () => db;
   const spendingOn = typeof spending === "function" ? spending : () => spending;
   // The sitemap is rebuilt at most every ten minutes; crawlers fetch it far less often.
@@ -401,6 +406,22 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         if (!found || !found.articles.length) return send(res, 404, "{}", JSON_TYPE, { "cache-control": "no-store" });
         return send(res, 200, JSON.stringify(appStoryJson(found)), JSON_TYPE, { "cache-control": "no-store" });
       }
+      if (req.method === "POST" && p === "/api/app/event") {
+        if (!metricsOn()) return send(res, 204, "", "text/plain"); // clients need not know
+        if (!allowEvent(clientIp(req))) return send(res, 429, "", "text/plain");
+        const event = cleanEvent(await readJson(req));
+        if (!event) return send(res, 400, "", "text/plain");
+        await countEvent(db, event, { at: now });
+        return send(res, 204, "", "text/plain");
+      }
+      if (isRead && p === "/internal/metrics") {
+        const given = url.searchParams.get("key") || "";
+        const ok = metricsKey && metricsOn() && given.length === metricsKey.length &&
+          timingSafeEqual(Buffer.from(given), Buffer.from(metricsKey));
+        if (!ok) return send(res, 404, messagePage({ title: "لم نجد هذه الصفحة", text: "قد يكون الرابط غير صحيح." }));
+        const report = await metricsReport(db, { now });
+        return send(res, 200, metricsPage({ report, layout, esc }), undefined, { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" });
+      }
       const reportMatch = p.match(/^\/api\/stories\/(\d{1,15})\/report$/);
       if (req.method === "POST" && reportMatch) {
         if (!allowReport(clientIp(req))) return send(res, 429, "", "text/plain");
@@ -494,8 +515,9 @@ async function main() {
   let spending = false; // true once db/schema_pos.sql has been applied
   let pushSend = null; // set once db/schema_push.sql is applied and VAPID keys exist
   let apnsSend = null; // set once db/schema_apns.sql is applied and the APNs keys exist
+  let metricsOn = false; // true once db/schema_metrics.sql is applied
   const server = http.createServer(
-    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), apns: () => Boolean(apnsSend), baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
+    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), apns: () => Boolean(apnsSend), metrics: () => metricsOn, metricsKey: process.env.METRICS_KEY || "", baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
   );
   server.listen(port, () => console.log(`listening on ${port}`));
   if (!pool) {
@@ -516,6 +538,7 @@ async function main() {
       try {
         const r = await run(pool, { send });
         if (r.sent || r.failed || r.removed || r.expired) console.log(JSON.stringify({ level: "info", event, ...r }));
+        if (metricsOn && r.sent) await countEvent(pool, { kind: "alert_sent", platform: event === "apns" ? "ios" : "web" }, { by: r.sent });
       } catch (err) {
         console.error(JSON.stringify({ level: "error", event, message: err.message }));
       }
@@ -623,6 +646,12 @@ async function main() {
       watchSpending();
       watchPush();
       watchApns();
+      metricsTablesReady(pool)
+        .then((ok) => {
+          metricsOn = ok;
+          if (ok) console.log("metric tables ready: trial counters enabled");
+        })
+        .catch((err) => console.error(JSON.stringify({ level: "error", event: "metrics-check", message: err.message })));
       return true;
     } catch (err) {
       console.error(JSON.stringify({ level: "error", event: "startup", message: err.message }));

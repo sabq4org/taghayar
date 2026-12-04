@@ -31,6 +31,7 @@ struct NowResponse: Codable, Sendable {
 
 struct Repeat: Codable, Hashable, Sendable {
     let source: String
+    var sourceId: String? = nil
     let title: String?
     let url: String?
     let at: Date
@@ -41,6 +42,7 @@ struct Development: Codable, Identifiable, Hashable, Sendable {
     let title: String
     let summary: String? // the publisher's lead, absent when it only repeats the title
     let source: String
+    var sourceId: String? = nil // sources.json id, for the referral count
     let url: String?
     let at: Date
     let fetchedAt: Date
