@@ -170,3 +170,14 @@ test("llm: the judge stores one verdict per story, renews it, and skips unusable
   assert.ok(reqs[0].prompt.indexOf("أول") < reqs[0].prompt.indexOf("ثان"));
   assert.ok(verdictPrompt({ title: "t", outlets: 1, reports: [{ source: "s", title: "h", summary: "" }] }).includes("(s) h"));
 });
+
+test("llm: lineScope covers shared, judged and followed stories, and never sorts by a bare constant", async () => {
+  const { lineScope } = await import("../lib/llm.js");
+  const scopeFor = (has) => lineScope({ query: async () => ({ rows: [has] }) });
+  const all = await scopeFor({ verdicts: true, push: true, apns: true });
+  assert.match(all.where("a.story_id"), /story_verdicts[\s\S]*push_follows[\s\S]*apns_follows/);
+  assert.match(all.followedFirst("a.story_id"), /^\(EXISTS[\s\S]*\) DESC, $/);
+  const bare = await scopeFor({ verdicts: false, push: false, apns: false });
+  assert.equal(bare.followedFirst("a.story_id"), "");
+  assert.doesNotMatch(bare.where("a.story_id"), /story_verdicts|push_follows|apns_follows/);
+});
