@@ -4,6 +4,7 @@ import SwiftUI
 struct NowView: View {
     @Environment(AppModel.self) private var model
     @State private var pulls = 0 // a light tap when a pull-to-refresh lands
+    @State private var revealed = 0 // a light tap when the «قصة جديدة» pill is tapped
     @State private var section: String? // nil: every section
 
     var body: some View {
@@ -35,9 +36,15 @@ struct NowView: View {
             .overlay(alignment: .top) {
                 if model.pendingNewCount > 0 {
                     Button {
-                        withAnimation(.snappy) {
-                            model.showPendingFeed()
-                            proxy.scrollTo(Self.top, anchor: .top)
+                        let first = model.showPendingFeed()
+                        // A section filter must not hide the story the reader asked to see.
+                        if let first, section != nil, first.section != section { section = nil }
+                        revealed += 1
+                        // Scroll once the new cards exist; the first new one lands under the pill.
+                        Task { @MainActor in
+                            withAnimation(.snappy) {
+                                proxy.scrollTo(first?.id ?? Self.top, anchor: .top)
+                            }
                         }
                     } label: {
                         Label(Words.counted(model.pendingNewCount, ("قصة جديدة", "قصتان جديدتان", "قصص جديدة", "قصة جديدة")),
@@ -56,6 +63,7 @@ struct NowView: View {
             }
             .animation(.snappy, value: model.pendingNewCount)
             .sensoryFeedback(.impact(weight: .light), trigger: pulls)
+            .sensoryFeedback(.impact(weight: .light), trigger: revealed)
             }
             .navigationTitle("يتحرك الآن")
             .toolbar(.hidden, for: .navigationBar)
@@ -90,7 +98,7 @@ struct NowView: View {
                 }
             } else {
                 ForEach(feed.stories.filter { section == nil || $0.section == section }) { story in
-                    StoryCard(story: story).padding(.bottom, 14)
+                    StoryCard(story: story).padding(.bottom, 14).id(story.id)
                 }
             }
             SecondaryButton(title: "تصفح أرشيف القصص") { model.tab = .archive }
@@ -116,12 +124,20 @@ struct StoryCard: View {
 
     var body: some View {
         let moving = story.recentDevs > 0
+        let fresh = model.freshIDs.contains(story.id)
         CardBox {
             HStack(alignment: .center, spacing: 8) {
                 Text(verbatim: "\(story.recentDevs)")
                     .font(.plex(22, bold: true, relativeTo: .title3))
                     .foregroundStyle(moving ? Theme.green : Theme.muted)
                 Text(pulseLabel).font(.plex(13.5, relativeTo: .footnote)).foregroundStyle(Theme.muted)
+                if fresh {
+                    Text("جديدة")
+                        .font(.plex(12.5, bold: true, relativeTo: .caption))
+                        .foregroundStyle(Theme.dark)
+                        .padding(.horizontal, 7).padding(.vertical, 1)
+                        .background(Theme.mint, in: RoundedRectangle(cornerRadius: 6))
+                }
                 Spacer()
                 if moving { PulseBars(hourly: story.hourly, showsLabel: false) }
             }
@@ -143,6 +159,9 @@ struct StoryCard: View {
                 .padding(.bottom, 14)
 
             FollowChip(id: story.id, newest: story.devsFetchedAt ?? story.latest.fetchedAt)
+        }
+        .overlay {
+            if fresh { RoundedRectangle(cornerRadius: 18).stroke(Theme.green, lineWidth: 2) }
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
