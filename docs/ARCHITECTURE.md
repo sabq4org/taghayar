@@ -54,7 +54,8 @@ sources.json (14 مصدرًا)
 - **الأقسام:** ثمانية: محلي، عربي، دولي، اقتصاد، رياضة، تقنية، صحة، ثقافة ومنوعات. يُصنَّف كل قصة مرة واحدة من آخر 4 عناوين.
 - **النطاق:** تطورات آخر 24 ساعة في القصص التي غطّاها مصدران أو أكثر.
 - **الجولة:** دفعة سريعة لـ5 تطورات **قبل** التنبيهات، ثم حتى 20 تطورًا و20 قصة **بعدها**. الطلب الفاشل يُعاد في جولة لاحقة. الرد غير الصالح يُحفظ بلا سطر ولا يُعاد.
-- **الجداول:** `article_lines` و`story_sections` (`db/schema_llm.sql`).
+- **الجداول:** `article_lines` و`story_sections` و`story_verdicts` (`db/schema_llm.sql`).
+- **حكم الواجهة:** يحكم Claude على كل قصة لها تطور في آخر 24 ساعة (رئيسية، موجز، لا تظهر) ويجدد الحكم عند كل تطور جديد. الواجهة تتبع حكمه فقط مع `FEED_JUDGE=on`، وقبل ذلك يُخزَّن للمقارنة وتحكم قواعد الكلمات.
 
 ## 5. ترتيب «يتحرك الآن»
 
@@ -95,7 +96,7 @@ sources.json (14 مصدرًا)
 | الملف | الجداول | الغرض |
 | --- | --- | --- |
 | `db/schema.sql` | `sources`، `stories`، `articles`، `story_reports` | الأساس: المصادر والقصص والأخبار وبلاغات القراء |
-| `db/schema_llm.sql` | `article_lines`، `story_sections` | سطر «الجديد» وحكم Claude، والأقسام |
+| `db/schema_llm.sql` | `article_lines`، `story_sections`، `story_verdicts` | سطر «الجديد» وحكم Claude، والأقسام |
 | `db/schema_push.sql` | `push_subscriptions`، `push_follows` | تنبيهات الويب |
 | `db/schema_apns.sql` | `apns_devices`، `apns_follows` | تنبيهات الآيفون |
 | `db/schema_metrics.sql` | `metric_counts` | العدّادات اليومية |

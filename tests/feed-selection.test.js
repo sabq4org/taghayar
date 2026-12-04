@@ -58,3 +58,14 @@ test("a lead keeps its place when a vaguer follow-up becomes the latest report",
   assert.equal("reports" in kept, false);
   assert.equal(selectFeed([{ ...story, reports: [story.reports[1]] }], now).length, 0);
 });
+
+test("Claude's verdict decides the tier; the rules decide while a story awaits one", async () => {
+  const yemen = row(40, "القوات اليمنية تنفذ 792 عملية ضد الحوثيين وتحيّد 81 قيادياً", { outlets: 2 });
+  const match = row(41, "مجلس الوزراء يقر قانون حماية البيانات");
+  assert.equal(selectFeed([yemen], now).length, 0);
+  const verdicts = new Map([["40", { tier: "lead", reason: "عملية عسكرية بأرقام" }], ["41", { tier: "omit", reason: "x" }]]);
+  const picked = selectFeed([yemen, match], now, 12, verdicts);
+  assert.deepEqual(picked.map((s) => s.id), [40]);
+  assert.equal(picked[0].selection.reason, "عملية عسكرية بأرقام");
+  assert.deepEqual(selectFeed([match], now, 12, new Map()).map((s) => s.id), [41]);
+});

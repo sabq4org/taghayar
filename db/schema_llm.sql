@@ -18,3 +18,14 @@ CREATE TABLE IF NOT EXISTS story_sections (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS story_sections_section_idx ON story_sections (section);
+
+-- Claude's verdict on whether a story belongs in the main feed, renewed when a newer
+-- development arrives (article_id is the latest development it judged).
+CREATE TABLE IF NOT EXISTS story_verdicts (
+  story_id   bigint PRIMARY KEY REFERENCES stories (id) ON DELETE CASCADE,
+  article_id bigint,
+  tier       text NOT NULL CHECK (tier IN ('lead', 'brief', 'omit')),
+  reason     text,
+  model      text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
