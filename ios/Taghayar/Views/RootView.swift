@@ -6,16 +6,20 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         TabView(selection: $model.tab) {
+            // The site's order: يتحرك الآن، نبض الإنفاق، الأرشيف، أتابعها.
             NowView()
-                .tabItem { Label("الآن", systemImage: "waveform.path.ecg") }
+                .tabItem { Label("يتحرك الآن", systemImage: "waveform.path.ecg") }
                 .tag(Tab.now)
+            SpendingView()
+                .tabItem { Label("نبض الإنفاق", systemImage: "chart.bar") }
+                .tag(Tab.spending)
+            ArchiveView()
+                .tabItem { Label("الأرشيف", systemImage: "archivebox") }
+                .tag(Tab.archive)
             FollowingView()
                 .tabItem { Label("أتابعها", systemImage: "bookmark") }
                 .badge(model.unreadStories.count)
                 .tag(Tab.following)
-            SpendingView()
-                .tabItem { Label("نبض الإنفاق", systemImage: "chart.bar") }
-                .tag(Tab.spending)
         }
         .sheet(isPresented: $model.askForAlerts) {
             PermissionSheet()
@@ -42,6 +46,7 @@ struct Meta: View {
 /// Developments per hour over the last six hours; in RTL the newest hour sits on the left.
 struct PulseBars: View {
     let hourly: [Int]
+    var showsLabel = true
 
     var body: some View {
         let peak = max(1, hourly.max() ?? 1)
@@ -54,7 +59,9 @@ struct PulseBars: View {
                 }
             }
             .frame(height: 26, alignment: .bottom)
-            Text("6 ساعات").font(.plex(10, relativeTo: .caption2)).foregroundStyle(Theme.muted)
+            if showsLabel {
+                Text("6 ساعات").font(.plex(10, relativeTo: .caption2)).foregroundStyle(Theme.muted)
+            }
         }
         .frame(width: 46)
         .accessibilityElement(children: .ignore)

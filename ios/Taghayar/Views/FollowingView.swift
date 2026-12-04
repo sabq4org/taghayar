@@ -9,6 +9,7 @@ struct FollowingView: View {
         NavigationStack(path: $model.followingPath) {
             List {
                 Section {
+                    BrandBar().listRowSeparator(.hidden)
                     Text("أتابعها")
                         .font(.plex(32, bold: true, relativeTo: .largeTitle))
                         .foregroundStyle(Theme.ink)

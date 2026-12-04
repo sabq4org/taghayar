@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// «يتحرك الآن»: stories two or more outlets covered in the last day, most active first.
+/// «الأخبار التي تتحرك الآن»: the site's home page, card for card.
 struct NowView: View {
     @Environment(AppModel.self) private var model
 
@@ -9,24 +9,26 @@ struct NowView: View {
         NavigationStack(path: $model.nowPath) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    Text("يتحرك الآن")
-                        .font(.plex(32, bold: true, relativeTo: .largeTitle))
+                    BrandBar()
+                    Text("الأخبار التي تتحرك الآن")
+                        .font(.plex(30, bold: true, relativeTo: .largeTitle))
                         .foregroundStyle(Theme.ink)
                         .accessibilityAddTraits(.isHeader)
                     if let feed = model.feed {
-                        Text("\(Words.outlets(feed.outlets)) · قصص غطّاها مصدران أو أكثر")
-                            .font(.plex(13.5, relativeTo: .footnote)).foregroundStyle(Theme.muted)
-                            .padding(.bottom, 14)
+                        Text("نجمع نسخ الخبر الواحد من \(Words.outlets(feed.outlets))، ونعرض لك ما استجدّ فقط.")
+                            .font(.plex(15.5, relativeTo: .body)).foregroundStyle(Theme.muted)
+                            .padding(.top, 6)
                     }
-                    SinceCard().padding(.bottom, 16)
-                    content
+                    SinceCard().padding(.top, 18)
+                    content.padding(.top, 22)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
+                .padding(.bottom, 24)
             }
             .background(Theme.paper)
             .refreshable { await refresh() }
-            .navigationTitle("الآن")
+            .navigationTitle("يتحرك الآن")
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { StoryView(id: $0) }
         }
@@ -39,20 +41,27 @@ struct NowView: View {
 
     @ViewBuilder private var content: some View {
         if let feed = model.feed {
+            HStack(alignment: .firstTextBaseline) {
+                Text("يتحرك الآن").font(.plex(20, bold: true, relativeTo: .title3)).foregroundStyle(Theme.ink)
+                Spacer()
+                Text("الترتيب حسب عدد التطورات في آخر ساعتين")
+                    .font(.plex(12.5, relativeTo: .caption)).foregroundStyle(Theme.muted)
+                    .multilineTextAlignment(.trailing)
+            }
+            .padding(.bottom, 12)
             if feed.stories.isEmpty {
-                Text("لا قصة غطّاها مصدران أو أكثر خلال آخر 24 ساعة.")
-                    .font(.plex(15)).foregroundStyle(Theme.muted).padding(.vertical, 30)
+                CardBox {
+                    Text("لا قصص بعد").font(.plex(18, bold: true))
+                    Text("لم تصل أخبار من مصدرين أو أكثر عن حدث واحد خلال آخر يوم. نجمع الأخبار كل خمس دقائق.")
+                        .font(.plex(14.5)).foregroundStyle(Theme.muted).padding(.top, 4)
+                }
             } else {
-                let busy = feed.stories.contains { $0.recentDevs > 0 }
-                Text(busy ? "الأكثر حركة في آخر ساعتين" : "تحرّكت خلال آخر 24 ساعة")
-                    .font(.plex(13, bold: true, relativeTo: .footnote)).foregroundStyle(Theme.muted)
-                    .padding(.bottom, 4)
-                ForEach(Array(feed.stories.enumerated()), id: \.element.id) { i, story in
-                    if i > 0 { Divider().overlay(Theme.rule) }
-                    NavigationLink(value: story.id) { StoryRow(story: story) }
-                        .buttonStyle(.plain)
+                ForEach(feed.stories) { story in
+                    StoryCard(story: story).padding(.bottom, 14)
                 }
             }
+            SecondaryButton(title: "تصفح أرشيف القصص") { model.tab = .archive }
+                .padding(.top, 6)
         } else if model.feedError {
             VStack(alignment: .leading, spacing: 10) {
                 Text("تعذّر الوصول إلى الأخبار").font(.plex(17, bold: true))
@@ -67,30 +76,72 @@ struct NowView: View {
     }
 }
 
-struct StoryRow: View {
+/// One story as the site's row: pulse, title, what is new and who said it, then the follow button.
+struct StoryCard: View {
     @Environment(AppModel.self) private var model
     let story: NowStory
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(story.title)
-                    .font(.plex(15.5, bold: true, relativeTo: .headline))
-                    .foregroundStyle(Theme.ink)
-                    .multilineTextAlignment(.leading)
-                (Text("الجديد: ").foregroundColor(Theme.green).bold() + Text(story.latest.title))
-                    .font(.plex(13.5, relativeTo: .subheadline))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                Meta(parts: ["\(story.latest.source)، \(Words.ago(story.latest.at))", Words.outlets(story.outlets)],
-                     highlight: model.isFollowing(story.id) ? "تتابعها" : nil)
+        let moving = story.recentDevs > 0
+        CardBox {
+            HStack(alignment: .center, spacing: 8) {
+                Text(verbatim: "\(story.recentDevs)")
+                    .font(.plex(22, bold: true, relativeTo: .title3))
+                    .foregroundStyle(moving ? Theme.green : Theme.muted)
+                Text(pulseLabel).font(.plex(13.5, relativeTo: .footnote)).foregroundStyle(Theme.muted)
+                Spacer()
+                if moving { PulseBars(hourly: story.hourly, showsLabel: false) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            PulseBars(hourly: story.hourly).padding(.top, 4)
+            .padding(.bottom, 8)
+
+            NavigationLink(value: story.id) {
+                Text(story.title)
+                    .font(.plex(19, bold: true, relativeTo: .headline))
+                    .foregroundStyle(Theme.ink)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 12)
+
+            delta.padding(.bottom, 12)
+
+            Text(meta).font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
+                .padding(.bottom, 14)
+
+            FollowChip(id: story.id, newest: story.devsFetchedAt ?? story.latest.fetchedAt)
         }
-        .padding(.vertical, 13)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .contain)
+    }
+
+    private var pulseLabel: String {
+        switch story.recentDevs {
+        case 1: "تطور في آخر ساعتين"
+        case 2: "تطوران في آخر ساعتين"
+        default: "تطورات في آخر ساعتين"
+        }
+    }
+
+    @ViewBuilder private var delta: some View {
+        let by = "في \(story.latest.source) / \(Words.ago(story.latest.at))"
+        if story.recentDevs > 0 {
+            DeltaBox(label: "الجديد:", text: story.latest.title, by: by)
+        } else if let n = story.repeatsSince, n > 0 {
+            let since = Words.ago(story.lastDevelopmentAt).replacingOccurrences(of: "قبل ", with: "")
+            DeltaBox(label: nil,
+                     text: "لا جديد منذ \(since). وصلت \(Words.counted(n, ("نسخة واحدة", "نسختان", "نسخ", "نسخة"))) أخرى دون معلومة إضافية، فجمعناها هنا.",
+                     by: "آخر تطور: \(story.latest.title)")
+        } else {
+            DeltaBox(label: "آخر تطور:", text: story.latest.title, by: by)
+        }
+    }
+
+    private var meta: String {
+        var parts = [Words.outlets(story.outlets)]
+        if let c = story.createdAt { parts.append("بدأت \(Words.ago(c))") }
+        parts.append(Words.devs(story.developments))
+        return parts.joined(separator: " / ")
     }
 }
 
@@ -103,7 +154,7 @@ struct SinceCard: View {
         if !ids.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("منذ قراءتك").font(.plex(16, bold: true))
+                    Text("منذ قراءتك").font(.plex(17, bold: true))
                     Spacer()
                     if let prev = SharedStore.previousOpen {
                         Text("فتحت التطبيق \(Words.ago(prev))").font(.plex(12.5, relativeTo: .caption)).foregroundStyle(Theme.onGreenMuted)
@@ -117,7 +168,7 @@ struct SinceCard: View {
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
-            .background(Theme.green, in: RoundedRectangle(cornerRadius: 16))
+            .background(Theme.green, in: RoundedRectangle(cornerRadius: 18))
         }
     }
 
@@ -138,9 +189,9 @@ struct SinceCard: View {
                     .background(Theme.mint, in: RoundedRectangle(cornerRadius: 6))
                     .padding(.top, 2)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.plex(14, relativeTo: .subheadline)).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(title).font(.plex(14.5, relativeTo: .subheadline)).lineLimit(2).multilineTextAlignment(.leading)
                     if let newest {
-                        Text(source.map { "آخرها من \($0)، \(Words.clock(newest.at))" } ?? "آخرها \(Words.clock(newest.at))")
+                        Text(source.map { "آخرها في \($0) / \(Words.ago(newest.at))" } ?? "آخرها \(Words.ago(newest.at))")
                             .font(.plex(12, relativeTo: .caption)).foregroundStyle(Theme.onGreenMuted)
                     }
                 }

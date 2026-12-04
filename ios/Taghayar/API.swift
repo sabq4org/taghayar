@@ -32,6 +32,18 @@ struct API {
         return try await get("api/stories", query: [URLQueryItem(name: "ids", value: ids.joined(separator: ","))])
     }
 
+    static func archive(page: Int) async throws -> ArchivePage {
+        try await get("api/app/archive", query: [URLQueryItem(name: "page", value: String(page))])
+    }
+
+    /// «أبلغ عن خبر في غير مكانه», the same endpoint the site uses. True when it was received.
+    static func report(storyId: String) async -> Bool {
+        var req = URLRequest(url: base.appending(path: "api/stories/\(storyId)/report"))
+        req.httpMethod = "POST"
+        guard let (_, response) = try? await session.data(for: req) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 204
+    }
+
     static func storyPage(_ id: String) -> URL { base.appending(path: "story/\(id)") }
     static var spendingPage: URL { base.appending(path: "spending") }
 

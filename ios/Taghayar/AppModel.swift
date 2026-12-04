@@ -1,7 +1,7 @@
 import SwiftUI
 import UserNotifications
 
-enum Tab: Hashable { case now, following, spending }
+enum Tab: Hashable { case now, spending, archive, following }
 
 /// One place for what the screens share: the feed, follows, read lines and alert state.
 @Observable
@@ -20,6 +20,7 @@ final class AppModel {
     var tab: Tab = .now
     var nowPath: [String] = []
     var followingPath: [String] = []
+    var archivePath: [String] = []
 
     // Alerts
     var alertStatus: UNAuthorizationStatus = .notDetermined

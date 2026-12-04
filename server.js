@@ -121,6 +121,26 @@ export function appNow(stories, outlets) {
       latest: { id: String(s.latest_id), title: s.latest_title, source: s.latest_source, at: iso(s.latest_at), fetchedAt: iso(s.latest_fetched_at) },
       hourly: s.hourly,
       lastDevelopmentAt: iso(s.last_development_at),
+      createdAt: iso(s.created_at),
+      repeatsSince: s.repeats_since ?? 0,
+      devsFetchedAt: s.devs_fetched_at ? iso(s.devs_fetched_at) : null,
+    })),
+  };
+}
+
+// The archive list for the app: the same rows /archive renders, 30 a page.
+export function appArchive({ stories, total, page, pageSize }) {
+  return {
+    page,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    total,
+    stories: stories.map((s) => ({
+      id: String(s.id),
+      title: s.title,
+      outlets: s.outlets,
+      developments: s.developments,
+      createdAt: iso(s.created_at),
+      latest: { title: s.latest_title, source: s.latest_source, at: iso(s.latest_at) },
     })),
   };
 }
@@ -134,6 +154,16 @@ export function appSummary(summary, title, max = 320) {
   const cut = s.slice(0, max);
   const sp = cut.lastIndexOf(" ");
   return `${(sp > max * 0.6 ? cut.slice(0, sp) : cut).trim()}…`;
+}
+
+export function outletMix(articles) {
+  const counts = new Map();
+  for (const a of articles) {
+    const e = counts.get(a.source_id) ?? { name: a.source_name, n: 0 };
+    e.n++;
+    counts.set(a.source_id, e);
+  }
+  return [...counts.values()].sort((a, b) => b.n - a.n);
 }
 
 export function appStoryJson({ story, articles }) {
@@ -151,8 +181,10 @@ export function appStoryJson({ story, articles }) {
       url: link(d.url),
       at: iso(d.published_at),
       fetchedAt: iso(d.fetched_at),
-      repeats: d.repeats.map((r) => ({ source: r.source_name, url: link(r.url), at: iso(r.published_at) })),
+      repeats: d.repeats.map((r) => ({ source: r.source_name, title: r.title, url: link(r.url), at: iso(r.published_at) })),
     })),
+    // «من غطّاها»: every article counted per outlet, most first, as the story page shows it.
+    outletMix: outletMix(articles),
   };
 }
 
@@ -354,6 +386,14 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       if (isRead && p === "/api/app/now") {
         const [stories, outlets] = await Promise.all([movingNow(db, now), sourceCount(db)]);
         return send(res, 200, JSON.stringify(appNow(stories, outlets)), JSON_TYPE, { "cache-control": "no-store" });
+      }
+      if (isRead && p === "/api/app/archive") {
+        const pageParam = url.searchParams.get("page") ?? "1";
+        if (!/^[1-9]\d{0,4}$/.test(pageParam)) return send(res, 404, "{}", JSON_TYPE, { "cache-control": "no-store" });
+        const page = Number(pageParam);
+        const pageSize = 30;
+        const { stories, total } = await archiveStories(db, now, STORY_MIN_OUTLETS, { page, pageSize });
+        return send(res, 200, JSON.stringify(appArchive({ stories, total, page, pageSize })), JSON_TYPE, { "cache-control": "no-store" });
       }
       const appStory = p.match(/^\/api\/app\/story\/(\d{1,15})$/);
       if (isRead && appStory) {

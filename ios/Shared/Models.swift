@@ -19,6 +19,9 @@ struct NowStory: Codable, Identifiable, Hashable, Sendable {
     let latest: Dev
     let hourly: [Int]
     let lastDevelopmentAt: Date
+    let createdAt: Date?
+    let repeatsSince: Int?
+    let devsFetchedAt: Date?
 }
 
 struct NowResponse: Codable, Sendable {
@@ -28,6 +31,7 @@ struct NowResponse: Codable, Sendable {
 
 struct Repeat: Codable, Hashable, Sendable {
     let source: String
+    let title: String?
     let url: String?
     let at: Date
 }
@@ -49,6 +53,33 @@ struct StoryDetail: Codable, Identifiable, Sendable {
     let createdAt: Date
     let outlets: Int
     let developments: [Development] // oldest first
+    let outletMix: [OutletCount]? // «من غطّاها», most articles first
+}
+
+struct OutletCount: Codable, Hashable, Sendable {
+    let name: String
+    let n: Int
+}
+
+/// /api/app/archive: stories two or more outlets covered, newest first, 30 a page.
+struct ArchivePage: Codable, Sendable {
+    struct Story: Codable, Identifiable, Hashable, Sendable {
+        struct Latest: Codable, Hashable, Sendable {
+            let title: String
+            let source: String
+            let at: Date
+        }
+        let id: String
+        let title: String
+        let outlets: Int
+        let developments: Int
+        let createdAt: Date
+        let latest: Latest
+    }
+    let page: Int
+    let totalPages: Int
+    let total: Int
+    let stories: [Story]
 }
 
 /// A row of /api/stories?ids= (what «أتابعها» needs): the latest developments, newest first.

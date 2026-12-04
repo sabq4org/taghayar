@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// One story: what arrived since the reader's read line on top, then the line, then the rest.
+/// One story, laid out like the site's story page: «آخر ما ورد», «تسلسل القصة» with each
+/// source and its link, «من غطّاها», and «كيف جمعنا القصة؟». The app adds the reader's
+/// read line: what arrived since they last read sits on top of the timeline.
 struct StoryView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openURL) private var openURL
     let id: String
 
     @State private var detail: StoryDetail?
@@ -66,32 +67,104 @@ struct StoryView: View {
         let new = newDevs(d)
         let newIds = Set(new.map(\.id))
         let old = Array(d.developments.filter { !newIds.contains($0.id) }.reversed())
-        let following = model.isFollowing(id)
+        let newest = d.developments.map(\.fetchedAt).max()
 
         VStack(alignment: .leading, spacing: 0) {
+            Text("يتحرك الآن").font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
+                .padding(.top, 4)
             Text(d.title)
-                .font(.plex(22, bold: true, relativeTo: .title2))
+                .font(.plex(26, bold: true, relativeTo: .title))
                 .foregroundStyle(Theme.ink)
-                .padding(.top, 4).padding(.bottom, 6)
+                .padding(.top, 6).padding(.bottom, 14)
                 .accessibilityAddTraits(.isHeader)
-            Meta(parts: [Words.outlets(d.outlets), Words.devs(d.developments.count), "بدأت \(Words.clock(d.createdAt))"])
-                .padding(.bottom, 12)
-            FollowBar(id: id, newest: d.developments.map(\.fetchedAt).max())
-                .padding(.bottom, 16)
+
+            FollowHead(id: id, newest: newest).padding(.bottom, 18)
+
+            if let latest = d.developments.last {
+                LatestCard(latest: latest, outlets: d.outlets, count: d.developments.count)
+                    .padding(.bottom, 26)
+            }
+
+            Text("تسلسل القصة").font(.plex(22, bold: true, relativeTo: .title2)).foregroundStyle(Theme.ink)
+                .padding(.bottom, 14)
+                .accessibilityAddTraits(.isHeader)
 
             if !new.isEmpty {
                 Marker(text: "منذ قراءتك · \(Words.devs(new.count))", strong: true)
-                ForEach(new) { dev in EventView(dev: dev, isNew: true) { open(dev) } }
+                Timeline(devs: new, isNew: true)
+                if let last = old.first {
+                    Marker(text: "قرأت حتى هنا · \(Words.clock(last.at))", strong: false)
+                }
             }
-            if following, !new.isEmpty, let last = old.first {
-                Marker(text: "قرأت حتى هنا · \(Words.clock(last.at))", strong: false)
+            Timeline(devs: old, isNew: false)
+
+            if let mix = d.outletMix, !mix.isEmpty {
+                OutletMixBox(mix: mix).padding(.top, 26)
             }
-            ForEach(old) { dev in EventView(dev: dev, isNew: false) { open(dev) } }
+            ReportBox(storyId: id).padding(.top, 16)
+        }
+    }
+}
+
+/// «تابع القصة» with the site's explanation, then the alert state underneath.
+private struct FollowHead: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+    let newest: Date?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 14) {
+                FollowChip(id: id, newest: newest)
+                Text("نعلّم لك الجديد في هذه القصة عند عودتك.")
+                    .font(.plex(14, relativeTo: .subheadline)).foregroundStyle(Theme.muted)
+            }
+            if model.isFollowing(id) {
+                HStack(spacing: 8) {
+                    Image(systemName: model.alertStatus == .authorized ? "bell.fill" : "bell.slash")
+                        .foregroundStyle(Theme.green)
+                    Text(status).font(.plex(14, bold: true, relativeTo: .subheadline)).foregroundStyle(Theme.green)
+                    if model.alertStatus == .notDetermined {
+                        Button("فعّلها") { model.askForAlerts = true }
+                            .font(.plex(14, bold: true)).underline()
+                    }
+                }
+            }
         }
     }
 
-    private func open(_ dev: Development) {
-        if let s = dev.url, let url = URL(string: s) { openURL(url) }
+    private var status: String {
+        switch model.alertStatus {
+        case .authorized, .provisional, .ephemeral: "التنبيهات مفعّلة لهذه القصة"
+        case .denied: "التنبيهات مطفأة من إعدادات الجهاز"
+        default: "التنبيهات غير مفعّلة"
+        }
+    }
+}
+
+/// «آخر ما ورد»: the latest development and its lead, on the site's dark green panel.
+private struct LatestCard: View {
+    let latest: Development
+    let outlets: Int
+    let count: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("آخر ما ورد").font(.plex(13.5, bold: true, relativeTo: .footnote)).foregroundStyle(Theme.mint)
+            Text(latest.title).font(.plex(20, relativeTo: .title3)).foregroundStyle(.white)
+                .fixedSize(horizontal: false, vertical: true)
+            if let summary = latest.summary {
+                Text(summary).font(.plex(15, relativeTo: .body)).foregroundStyle(.white.opacity(0.88))
+                    .lineSpacing(5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("آخر تطور \(Words.ago(latest.at)) / \(Words.outlets(outlets)) / \(Words.devs(count))")
+                .font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.onGreenMuted)
+                .padding(.top, 4)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.green, in: RoundedRectangle(cornerRadius: 18))
     }
 }
 
@@ -105,94 +178,170 @@ private struct Marker: View {
             Rectangle().frame(height: 1).opacity(0.35)
         }
         .foregroundStyle(strong ? Theme.green : Theme.muted)
-        .padding(.bottom, 8)
+        .padding(.bottom, 10)
+    }
+}
+
+/// Developments newest first, joined by the site's vertical line.
+private struct Timeline: View {
+    let devs: [Development]
+    let isNew: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(devs.enumerated()), id: \.element.id) { i, dev in
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(spacing: 0) {
+                        Circle()
+                            .strokeBorder(isNew ? Theme.green : Color(hex: 0x9AB09F), lineWidth: 2.5)
+                            .background(Circle().fill(isNew ? Theme.green : Theme.paper))
+                            .frame(width: 18, height: 18)
+                        if i < devs.count - 1 {
+                            Rectangle().fill(Color(hex: 0xC9D3C6)).frame(width: 2).frame(maxHeight: .infinity)
+                        }
+                    }
+                    .padding(.top, 2)
+                    EventView(dev: dev, isNew: isNew)
+                        .padding(.bottom, 22)
+                }
+            }
+        }
     }
 }
 
 private struct EventView: View {
+    @Environment(\.openURL) private var openURL
     let dev: Development
     let isNew: Bool
-    let action: () -> Void
+    @State private var showCopies = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 10) {
-                Circle()
-                    .strokeBorder(isNew ? Theme.green : Color(hex: 0x9AA79F), lineWidth: 2)
-                    .background(Circle().fill(isNew ? Theme.green : Theme.paper))
-                    .frame(width: 12, height: 12)
-                    .padding(.top, 5)
-                VStack(alignment: .leading, spacing: 2) {
-                    (Text(Words.clock(dev.at)).bold().foregroundColor(Theme.ink) + Text(" · \(dev.source)"))
-                        .font(.plex(12.5, relativeTo: .caption)).foregroundStyle(Theme.muted)
-                    Text(dev.title)
-                        .font(.plex(15, bold: true, relativeTo: .body))
-                        .foregroundStyle(Theme.ink)
-                        .multilineTextAlignment(.leading)
-                    if let summary = dev.summary {
-                        Text(summary)
-                            .font(.plex(13.5, relativeTo: .subheadline))
-                            .foregroundStyle(Color(hex: 0x3C4A42))
-                            .lineSpacing(3)
-                            .lineLimit(isNew ? 4 : 2)
-                            .multilineTextAlignment(.leading)
-                            .padding(.top, 2)
-                    }
-                    if !dev.repeats.isEmpty {
-                        Text("ونقله أيضًا: \(Set(dev.repeats.map(\.source)).sorted().joined(separator: "، "))")
-                            .font(.plex(12, relativeTo: .caption)).foregroundStyle(Theme.muted)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(isNew ? 11 : 0)
-            .padding(.bottom, isNew ? 0 : 14)
-            .background {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(Words.clock(dev.at)).font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
                 if isNew {
-                    RoundedRectangle(cornerRadius: 10).fill(Theme.card)
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.rule))
+                    Text("منذ قراءتك").font(.plex(11.5, bold: true, relativeTo: .caption2)).foregroundStyle(Theme.dark)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Theme.mint, in: RoundedRectangle(cornerRadius: 5))
                 }
             }
-            .padding(.bottom, isNew ? 10 : 0)
-            .contentShape(Rectangle())
+            Text(dev.title)
+                .font(.plex(17, bold: true, relativeTo: .headline))
+                .foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            if let summary = dev.summary {
+                Text(summary)
+                    .font(.plex(14, relativeTo: .subheadline))
+                    .foregroundStyle(Color(hex: 0x3C4A42))
+                    .lineSpacing(3)
+                    .lineLimit(isNew ? 4 : 2)
+            }
+            HStack(spacing: 14) {
+                (Text("في ") + Text(dev.source).bold())
+                    .font(.plex(14, relativeTo: .subheadline)).foregroundStyle(Theme.ink)
+                if let s = dev.url, let url = URL(string: s) {
+                    Button { openURL(url) } label: {
+                        Text("اقرأ لدى المصدر ↗").font(.plex(14, bold: true, relativeTo: .subheadline)).foregroundStyle(Theme.green)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("اقرأ الخبر لدى \(dev.source)")
+                }
+            }
+            .padding(.top, 2)
+            if !dev.repeats.isEmpty { copies }
         }
-        .buttonStyle(.plain)
-        .accessibilityHint(dev.url == nil ? "" : "يفتح الخبر لدى \(dev.source)")
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The site's «و N نسخ أخرى من M مصادر جمعناها هنا», folded until tapped.
+    private var copies: some View {
+        let outlets = Set(dev.repeats.map(\.source)).count
+        return VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation(.snappy) { showCopies.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: showCopies ? "chevron.down" : "chevron.left").font(.system(size: 11, weight: .bold))
+                    Text("و\(Words.copies(dev.repeats.count)) من \(Words.outlets(outlets)) جمعناها هنا")
+                        .font(.plex(13.5, relativeTo: .footnote))
+                }
+                .foregroundStyle(Theme.muted)
+            }
+            .buttonStyle(.plain)
+            if showCopies {
+                ForEach(Array(dev.repeats.enumerated()), id: \.offset) { _, r in
+                    Button {
+                        if let s = r.url, let url = URL(string: s) { openURL(url) }
+                    } label: {
+                        (Text(r.source).bold().foregroundColor(Theme.green) + Text(r.title.map { ": \($0)" } ?? ""))
+                            .font(.plex(13.5, relativeTo: .footnote)).foregroundStyle(Theme.ink)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(r.url == nil)
+                }
+            }
+        }
+        .padding(.top, 4)
     }
 }
 
-private struct FollowBar: View {
-    @Environment(AppModel.self) private var model
-    let id: String
-    let newest: Date?
+/// «من غطّاها»: how many articles each outlet published in this story.
+private struct OutletMixBox: View {
+    let mix: [OutletCount]
 
     var body: some View {
-        if model.isFollowing(id) {
-            HStack {
-                Image(systemName: model.alertStatus == .authorized ? "bell.fill" : "bookmark.fill")
-                    .foregroundStyle(Theme.green)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("تتابعها").font(.plex(14, bold: true)).foregroundStyle(Theme.green)
-                    Text(status).font(.plex(12, relativeTo: .caption)).foregroundStyle(Theme.muted)
+        let peak = max(1, mix.map(\.n).max() ?? 1)
+        CardBox {
+            Text("من غطّاها").font(.plex(20, bold: true, relativeTo: .title3)).foregroundStyle(Theme.ink)
+                .padding(.bottom, 14)
+            ForEach(mix, id: \.self) { m in
+                HStack(spacing: 14) {
+                    Text(m.name).font(.plex(15, relativeTo: .subheadline)).foregroundStyle(Theme.ink)
+                        .frame(width: 118, alignment: .leading)
+                        .lineLimit(1)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color(hex: 0xE6EBE3))
+                            Capsule().fill(Theme.green).frame(width: geo.size.width * CGFloat(m.n) / CGFloat(peak))
+                        }
+                    }
+                    .frame(height: 9)
+                    Text(verbatim: "\(m.n)").font(.plex(15, bold: true, relativeTo: .subheadline)).foregroundStyle(Theme.ink)
+                        .frame(minWidth: 18, alignment: .trailing)
                 }
-                Spacer()
-                Button("إيقاف") { model.unfollow(id) }
-                    .font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
-                    .accessibilityLabel("أوقف متابعة القصة")
+                .padding(.vertical, 6)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(m.name): \(m.n)")
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.rule))
-        } else {
-            PrimaryButton(title: "تابع هذه القصة") { model.follow(id, newest: newest) }
         }
     }
+}
 
-    private var status: String {
-        switch model.alertStatus {
-        case .authorized, .provisional, .ephemeral: "يصلك تنبيه عند كل تطور"
-        case .denied: "التنبيهات مطفأة من إعدادات الجهاز"
-        default: "دون تنبيهات"
+/// «كيف جمعنا القصة؟» and the report button, as on the site.
+private struct ReportBox: View {
+    let storyId: String
+    @State private var sent = false
+    @State private var sending = false
+
+    var body: some View {
+        CardBox {
+            Text("كيف جمعنا القصة؟").font(.plex(20, bold: true, relativeTo: .title3)).foregroundStyle(Theme.ink)
+                .padding(.bottom, 10)
+            Text("نضع الخبر هنا إذا تشابه عنوانه وملخصه مع أخبار القصة. الخبر الذي يضيف كلمات أو أرقامًا جديدة يصير تطورًا، والتكرار يُضاف نسخةً تحته. الفرز آلي وقد يخطئ.")
+                .font(.plex(14.5, relativeTo: .body)).foregroundStyle(Theme.muted).lineSpacing(4)
+                .padding(.bottom, 16)
+            if sent {
+                Text("شكرًا، وصلنا بلاغك.").font(.plex(15, bold: true)).foregroundStyle(Theme.green)
+            } else {
+                SecondaryButton(title: "أبلغ عن خبر في غير مكانه") {
+                    guard !sending else { return }
+                    sending = true
+                    Task {
+                        sent = await API.report(storyId: storyId)
+                        sending = false
+                    }
+                }
+                .opacity(sending ? 0.5 : 1)
+            }
         }
     }
 }

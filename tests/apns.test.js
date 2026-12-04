@@ -252,3 +252,17 @@ test("apns: follow, send, throttle, quiet hours, 410 and expiry; app read API", 
     await db.end();
   }
 });
+
+test("app: «من غطّاها» counts every article per outlet, most first; archive pages of 30", async () => {
+  const { outletMix, appArchive } = await import("../server.js");
+  const a = (source_id, source_name) => ({ source_id, source_name });
+  assert.deepEqual(outletMix([a("okaz", "عكاظ"), a("sabq", "سبق"), a("okaz", "عكاظ")]), [
+    { name: "عكاظ", n: 2 },
+    { name: "سبق", n: 1 },
+  ]);
+  const at = new Date("2026-12-04T06:00:00Z");
+  const row = { id: 7, title: "قصة", outlets: 2, developments: 3, created_at: at, latest_title: "آخر", latest_source: "واس", latest_at: at };
+  const out = appArchive({ stories: [row], total: 61, page: 2, pageSize: 30 });
+  assert.equal(out.totalPages, 3);
+  assert.deepEqual(out.stories[0], { id: "7", title: "قصة", outlets: 2, developments: 3, createdAt: at.toISOString(), latest: { title: "آخر", source: "واس", at: at.toISOString() } });
+});

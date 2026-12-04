@@ -15,6 +15,7 @@ enum Words {
 
     static func outlets(_ n: Int) -> String { counted(n, ("مصدر واحد", "مصدران", "مصادر", "مصدرًا")) }
     static func devs(_ n: Int) -> String { counted(n, ("تطور واحد", "تطوران", "تطورات", "تطورًا")) }
+    static func copies(_ n: Int) -> String { counted(n, ("نسخة أخرى", "نسختان أخريان", "نسخ أخرى", "نسخة أخرى")) }
     static func stories(_ n: Int) -> String { counted(n, ("قصة واحدة", "قصتان", "قصص", "قصة")) }
 
     static func ago(_ date: Date, now: Date = .now) -> String {
@@ -31,7 +32,7 @@ enum Words {
         let f = DateFormatter()
         f.locale = locale
         f.timeZone = riyadh
-        f.dateFormat = "HH:mm"
+        f.dateFormat = "h:mm a" // «10:40 ص», as the site writes it
         return f
     }()
 
@@ -43,7 +44,7 @@ enum Words {
         return f
     }()
 
-    /// «23:56», or «2 ديسمبر، 23:56» when it is not today in Riyadh.
+    /// «11:56 م», or «2 ديسمبر، 11:56 م» when it is not today in Riyadh.
     static func clock(_ date: Date, now: Date = .now) -> String {
         let t = clockFormat.string(from: date)
         return dayFormat.string(from: date) == dayFormat.string(from: now) ? t : "\(dayFormat.string(from: date))، \(t)"
