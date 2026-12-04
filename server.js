@@ -551,6 +551,16 @@ async function main() {
     } catch (err) {
       console.error(JSON.stringify({ level: "error", event: "collect", message: err.message }));
     }
+    // A quick pass over the newest developments first, so one Claude finds adds nothing
+    // («لا جديد») is filed as a copy before it can send an alert. Five at most keeps alerts prompt.
+    if (llmCall) {
+      try {
+        const r = await enrichDue(pool, { call: llmCall, limit: 5, sections: false });
+        if (r.lines || r.failed) console.log(JSON.stringify({ level: "info", event: "llm-first", ...r }));
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event: "llm-first", message: err.message }));
+      }
+    }
     for (const [event, send, run] of [["push", pushSend, sendDue], ["apns", apnsSend, sendApnsDue]]) {
       if (!send) continue;
       try {
@@ -561,7 +571,7 @@ async function main() {
         console.error(JSON.stringify({ level: "error", event, message: err.message }));
       }
     }
-    // Model lines and sections come after alerts, so a slow model never delays them.
+    // The rest of the lines, and sections, after alerts.
     if (llmCall) {
       try {
         const r = await enrichDue(pool, { call: llmCall });
