@@ -43,6 +43,18 @@
         "COLLECT_EVERY_MINUTES": "0",
         "POS_EVERY_HOURS": "0"
       }
+    },
+    {
+      "name": "taghayar-mockup",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4191",
+        "--bind",
+        "127.0.0.1"
+      ],
+      "port": 4191
     }
   ]
 }
