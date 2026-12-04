@@ -94,7 +94,7 @@ struct NowView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("يتحرك الآن").font(.plex(20, bold: true, relativeTo: .title3)).foregroundStyle(Theme.ink)
                 Spacer()
-                Text("الترتيب حسب عدد التطورات في آخر ساعتين")
+                Text("الأحدث والأنشط أولًا")
                     .font(.plex(12.5, relativeTo: .caption)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.trailing)
             }
