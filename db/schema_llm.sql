@@ -41,3 +41,12 @@ CREATE TABLE IF NOT EXISTS story_links (
   merged_at  timestamptz,
   checked_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Where each article moved by a merge came from, to undo a wrong merge.
+CREATE TABLE IF NOT EXISTS story_link_moves (
+  article_id    bigint NOT NULL REFERENCES articles (id) ON DELETE CASCADE,
+  from_story_id bigint NOT NULL,
+  into_story_id bigint NOT NULL,
+  moved_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS story_link_moves_from_idx ON story_link_moves (from_story_id);

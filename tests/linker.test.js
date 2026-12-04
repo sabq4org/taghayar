@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { candidatesFor, linkPrompt, linkSchema, linkDue, mergeStories, LINK_SYSTEM } from "../lib/linker.js";
+import { candidatesFor, linkPrompt, linkSchema, linkDue, mergeStories, resolveStories, mergedInto, aliasesOf, LINK_SYSTEM } from "../lib/linker.js";
 
 const articles = [
   { storyId: 961, title: "اعتصامات لمؤيدي حزب الله في لبنان مع تصاعد المواجهة بين الحزب والحكومة", summary: "" },
@@ -58,7 +58,9 @@ test("linker: merging moves articles and followers to the older story in one tra
   const steps = pool.log.map(([s]) => s);
   assert.equal(steps[0], "BEGIN");
   assert.equal(steps.at(-1), "COMMIT");
-  assert.deepEqual(pool.log[1], ["UPDATE articles SET", ["976", "961"]]);
+  assert.deepEqual(pool.log[1], ["INSERT INTO story_link_moves", ["976", "961"]]);
+  assert.deepEqual(pool.log[2], ["UPDATE articles SET", ["976", "961"]]);
+  assert.ok(steps.includes("DELETE FROM article_lines"));
   assert.ok(steps.includes("DELETE FROM apns_follows"));
 });
 
@@ -75,5 +77,19 @@ test("linker: a failed merge rolls back", async () => {
   const seen = [];
   const pool = { connect: async () => ({ ...client, query: async (sql, a) => (seen.push(sql.trim().split(" ")[0]), client.query(sql, a)) }) };
   await assert.rejects(mergeStories(pool, { from: 2, into: 1 }), /boom/);
-  assert.deepEqual(seen, ["BEGIN", "UPDATE", "ROLLBACK"]);
+  assert.deepEqual(seen, ["BEGIN", "INSERT", "UPDATE", "ROLLBACK"]);
+});
+
+test("linker: merged ids resolve through chains, others to themselves, and old ids are known as aliases", async () => {
+  const links = [{ id: "3", into: "2" }, { id: "2", into: "1" }];
+  const db = { query: async (sql, [ids]) => sql.includes("WHERE story_id = ANY")
+    ? { rows: links.filter((l) => ids.includes(l.id)) }
+    : { rows: links.filter((l) => ids.includes(l.into)) } };
+  const at = await resolveStories(db, ["3", "2", "9"]);
+  assert.deepEqual([...at], [["3", "1"], ["2", "1"], ["9", "9"]]);
+  assert.equal(await mergedInto(db, "9"), null);
+  assert.equal(await mergedInto(db, "3"), "1");
+  assert.deepEqual([...(await aliasesOf(db, ["1"]))], [["1", ["2"]]]);
+  const broken = { query: async () => { throw new Error("no table"); } };
+  assert.deepEqual([...(await resolveStories(broken, ["5"]))], [["5", "5"]]);
 });
