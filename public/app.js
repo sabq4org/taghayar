@@ -1,6 +1,44 @@
 // Follows live in this browser only: { [storyId]: fetch time (ms) of the newest development seen }.
 (() => {
   "use strict";
+  const THEME_KEY = "taghayar.theme";
+  const themeButton = document.querySelector("[data-theme-toggle]");
+  const themeQuery = matchMedia("(prefers-color-scheme: dark)");
+  const chosenTheme = () => {
+    const theme = document.documentElement.dataset.theme;
+    return theme === "dark" || theme === "light" ? theme : "";
+  };
+  const appearanceIsDark = () => {
+    const theme = chosenTheme();
+    if (theme === "dark") return true;
+    if (theme === "light") return false;
+    return themeQuery.matches;
+  };
+  function paintTheme() {
+    const dark = appearanceIsDark();
+    if (themeButton) themeButton.setAttribute("aria-pressed", dark ? "true" : "false");
+    for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+      if (!meta.dataset.scheme) continue;
+      meta.media = chosenTheme()
+        ? meta.dataset.scheme === (dark ? "dark" : "light")
+          ? "all"
+          : "not all"
+        : `(prefers-color-scheme: ${meta.dataset.scheme})`;
+    }
+  }
+  themeButton?.addEventListener("click", () => {
+    const next = appearanceIsDark() ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {}
+    paintTheme();
+  });
+  themeQuery.addEventListener("change", () => {
+    if (!chosenTheme()) paintTheme();
+  });
+  paintTheme();
+
   const KEY = "taghayar.follows.v1";
   const esc = (v) =>
     String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);

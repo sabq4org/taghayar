@@ -163,7 +163,7 @@ struct StoryCard: View {
                     Text(verbatim: "الإجمالي \(developmentCount)")
                         .font(.plex(13, relativeTo: .footnote))
                         .monospacedDigit()
-                        .foregroundStyle(Theme.brand)
+                        .foregroundStyle(Theme.brandInk)
                         .accessibilityLabel("إجمالي تطورات القصة")
                         .accessibilityValue(Words.devs(developmentCount))
                 }
@@ -425,9 +425,9 @@ private struct SectionChips: View {
         Button(action: { withAnimation(.snappy) { action() } }) {
             Text(label)
                 .font(.plex(14, bold: on, relativeTo: .subheadline))
-                .foregroundStyle(on ? .white : Theme.ink)
+                .foregroundStyle(on ? Theme.paper : Theme.ink)
                 .padding(.horizontal, 14).padding(.vertical, 6)
-                .background(on ? Theme.dark : Color.clear, in: Capsule())
+                .background(on ? Theme.ink : Color.clear, in: Capsule())
                 .overlay(Capsule().stroke(on ? Color.clear : Theme.rule, lineWidth: 1.5))
         }
         .buttonStyle(.plain)
@@ -446,7 +446,7 @@ private struct TodayStripCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("خلاصة اليوم في دقيقة")
                         .font(.plex(15.5, bold: true, relativeTo: .headline))
-                        .foregroundStyle(Theme.brand)
+                        .foregroundStyle(Theme.brandInk)
                     Text("أبرز \(Words.stories(count)) الآن بلا تكرار")
                         .font(.plex(13.5, relativeTo: .footnote))
                         .foregroundStyle(Theme.muted)
@@ -454,7 +454,7 @@ private struct TodayStripCard: View {
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.forward")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.brand)
+                    .foregroundStyle(Theme.brandInk)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 16).padding(.vertical, 13)
@@ -484,7 +484,7 @@ private struct TodayBriefSheet: View {
                         if let label = today?.dateLabel {
                             Text(label)
                                 .font(.plex(13.5, bold: true, relativeTo: .footnote))
-                                .foregroundStyle(Theme.brand)
+                                .foregroundStyle(Theme.brandInk)
                         }
                         Text("خلاصة اليوم في دقيقة")
                             .font(.plex(26, bold: true, relativeTo: .title))
@@ -502,7 +502,7 @@ private struct TodayBriefSheet: View {
                                     Text(String(format: "%02d", index + 1))
                                         .font(.plex(17, bold: true, relativeTo: .headline))
                                         .monospacedDigit()
-                                        .foregroundStyle(Theme.brand)
+                                        .foregroundStyle(Theme.brandInk)
                                     if let keyFact = story.keyFact, !keyFact.isEmpty {
                                         Text(keyFact)
                                             .font(.plex(12, bold: true, relativeTo: .caption))

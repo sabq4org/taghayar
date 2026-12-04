@@ -306,6 +306,9 @@ test("structured data stays valid JSON and cannot close its script block", () =>
   const now = new Date("2026-12-03T12:00:00Z");
   const home = movingPage({ stories: [], outlets: 12, now, baseUrl: "https://taghayar.com/" });
   assert.ok(home.includes('<link rel="canonical" href="https://taghayar.com/">'), "trailing slash on baseUrl normalized");
+  assert.ok(home.includes('data-theme-toggle'));
+  assert.ok(home.includes("الوضع الليلي"));
+  assert.ok(home.includes("الوضع النهاري"));
   assert.ok(home.includes('<link rel="alternate" type="application/rss+xml"'));
   const block = home.match(/<script type="application\/ld\+json">(.*?)<\/script>/s);
   assert.ok(block, "home page carries WebSite data");
