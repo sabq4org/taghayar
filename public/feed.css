@@ -696,3 +696,32 @@ details.dup ul {
   gap: 16px;
   font-size: 14px;
 }
+
+/* Sections («محلي»، «دولي» …): links that filter the feed */
+.sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.sections a {
+  border: 1.5px solid var(--rule, #dfe5d6);
+  border-radius: 999px;
+  padding: 4px 14px;
+  font-size: 14px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.sections a[aria-current] {
+  background: var(--dark);
+  border-color: var(--dark);
+  color: #fff;
+}
+.dev .added {
+  margin: 0 0 6px;
+  font-size: 15px;
+  line-height: 1.7;
+}
+.dev .added b {
+  color: var(--dark);
+}

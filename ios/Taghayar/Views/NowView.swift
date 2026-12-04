@@ -4,6 +4,7 @@ import SwiftUI
 struct NowView: View {
     @Environment(AppModel.self) private var model
     @State private var pulls = 0 // a light tap when a pull-to-refresh lands
+    @State private var section: String? // nil: every section
 
     var body: some View {
         @Bindable var model = model
@@ -80,6 +81,7 @@ struct NowView: View {
                     .multilineTextAlignment(.trailing)
             }
             .padding(.bottom, 12)
+            SectionChips(feed: feed, selected: $section).padding(.bottom, 12)
             if feed.stories.isEmpty {
                 CardBox {
                     Text("لا قصص بعد").font(.plex(18, bold: true))
@@ -87,7 +89,7 @@ struct NowView: View {
                         .font(.plex(14.5)).foregroundStyle(Theme.muted).padding(.top, 4)
                 }
             } else {
-                ForEach(feed.stories) { story in
+                ForEach(feed.stories.filter { section == nil || $0.section == section }) { story in
                     StoryCard(story: story).padding(.bottom, 14)
                 }
             }
@@ -157,14 +159,14 @@ struct StoryCard: View {
     @ViewBuilder private var delta: some View {
         let by = "في \(story.latest.source) / \(Words.ago(story.latest.at))"
         if story.recentDevs > 0 {
-            DeltaBox(label: "الجديد:", text: story.latest.title, by: by)
+            DeltaBox(label: "الجديد:", text: story.latest.line ?? story.latest.title, by: by)
         } else if let n = story.repeatsSince, n > 0 {
             let since = Words.ago(story.lastDevelopmentAt).replacingOccurrences(of: "قبل ", with: "")
             DeltaBox(label: nil,
                      text: "لا جديد منذ \(since). وصلت \(Words.counted(n, ("نسخة واحدة", "نسختان", "نسخ", "نسخة"))) أخرى دون معلومة إضافية، فجمعناها هنا.",
                      by: "آخر تطور: \(story.latest.title)")
         } else {
-            DeltaBox(label: "آخر تطور:", text: story.latest.title, by: by)
+            DeltaBox(label: "آخر تطور:", text: story.latest.line ?? story.latest.title, by: by)
         }
     }
 
@@ -259,5 +261,41 @@ private struct UpdatedLine: View {
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+}
+
+/// «الكل / محلي / دولي …»: filters the feed by the sections the server gave its stories.
+/// Hidden until stories carry sections; a section with no story today is left out.
+private struct SectionChips: View {
+    let feed: NowResponse
+    @Binding var selected: String?
+
+    var body: some View {
+        let present = Set(feed.stories.compactMap(\.section))
+        let shown = (feed.sections ?? []).filter { present.contains($0.key) || $0.key == selected }
+        if !shown.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    chip("الكل", on: selected == nil) { selected = nil }
+                    ForEach(shown, id: \.key) { s in
+                        chip(s.label, on: selected == s.key) { selected = s.key }
+                    }
+                }
+            }
+            .sensoryFeedback(.selection, trigger: selected)
+        }
+    }
+
+    private func chip(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: { withAnimation(.snappy) { action() } }) {
+            Text(label)
+                .font(.plex(14, bold: on, relativeTo: .subheadline))
+                .foregroundStyle(on ? .white : Theme.ink)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .background(on ? Theme.dark : Color.clear, in: Capsule())
+                .overlay(Capsule().stroke(on ? Color.clear : Theme.rule, lineWidth: 1.5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
