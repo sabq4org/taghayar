@@ -35,9 +35,16 @@ struct NowView: View {
             .overlay(alignment: .top) {
                 if model.pendingNewCount > 0 {
                     Button {
-                        withAnimation(.snappy) {
-                            model.showPendingFeed()
-                            proxy.scrollTo(Self.top, anchor: .top)
+                        withAnimation(.snappy) { model.showPendingFeed() }
+                        // A new story may sit under another section's chip: show every section.
+                        if let s = section, model.feed?.stories.contains(where: { model.freshStoryIds.contains($0.id) && $0.section != s }) == true {
+                            section = nil
+                        }
+                        // Take the reader to the first new story, once the new cards are laid out.
+                        let target = model.feed?.stories.first { model.freshStoryIds.contains($0.id) }?.id
+                        Task { @MainActor in
+                            await Task.yield()
+                            withAnimation(.snappy) { proxy.scrollTo(target ?? Self.top, anchor: .top) }
                         }
                     } label: {
                         Label(Words.counted(model.pendingNewCount, ("قصة جديدة", "قصتان جديدتان", "قصص جديدة", "قصة جديدة")),
@@ -90,7 +97,7 @@ struct NowView: View {
                 }
             } else {
                 ForEach(feed.stories.filter { section == nil || $0.section == section }) { story in
-                    StoryCard(story: story).padding(.bottom, 14)
+                    StoryCard(story: story).padding(.bottom, 14).id(story.id)
                 }
             }
             SecondaryButton(title: "تصفح أرشيف القصص") { model.tab = .archive }
@@ -116,7 +123,16 @@ struct StoryCard: View {
 
     var body: some View {
         let moving = story.recentDevs > 0
+        let fresh = model.freshStoryIds.contains(story.id)
         CardBox {
+            if fresh {
+                Text("قصة جديدة")
+                    .font(.plex(12.5, bold: true, relativeTo: .caption))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Theme.green, in: Capsule())
+                    .padding(.bottom, 10)
+            }
             HStack(alignment: .center, spacing: 8) {
                 Text(verbatim: "\(story.recentDevs)")
                     .font(.plex(22, bold: true, relativeTo: .title3))
@@ -143,6 +159,9 @@ struct StoryCard: View {
                 .padding(.bottom, 14)
 
             FollowChip(id: story.id, newest: story.devsFetchedAt ?? story.latest.fetchedAt)
+        }
+        .overlay {
+            if fresh { RoundedRectangle(cornerRadius: 18).stroke(Theme.green, lineWidth: 2) }
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)

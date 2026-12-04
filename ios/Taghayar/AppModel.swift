@@ -18,6 +18,8 @@ final class AppModel {
     /// it waits behind the «قصص جديدة» pill so the page does not jump under the reader.
     var pendingFeed: NowResponse?
     var pendingNewCount = 0
+    /// Stories that arrived with the last refresh, marked «جديدة» until the next one.
+    var freshStoryIds: Set<String> = []
 
     // Follows («أتابعها»), newest follow first, with their latest developments
     private(set) var follows: [String] = SharedStore.follows
@@ -55,6 +57,7 @@ final class AppModel {
                 pendingFeed = fresh
                 pendingNewCount = added
             } else {
+                freshStoryIds = feed == nil ? [] : Self.newIds(in: fresh, comparedTo: feed)
                 feed = fresh
                 pendingFeed = nil
                 pendingNewCount = 0
@@ -68,9 +71,15 @@ final class AppModel {
     /// The pill was tapped: show the waiting feed.
     func showPendingFeed() {
         guard let pendingFeed else { return }
+        freshStoryIds = Self.newIds(in: pendingFeed, comparedTo: feed)
         feed = pendingFeed
         self.pendingFeed = nil
         pendingNewCount = 0
+    }
+
+    private static func newIds(in fresh: NowResponse, comparedTo old: NowResponse?) -> Set<String> {
+        let known = Set((old?.stories ?? []).map(\.id))
+        return Set(fresh.stories.map(\.id).filter { !known.contains($0) })
     }
 
     // MARK: Read line
