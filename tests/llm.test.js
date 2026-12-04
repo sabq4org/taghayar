@@ -52,6 +52,7 @@ function fakePool({ devs = [], earlier = [], stories = [] }) {
     connect: async () => ({ query: pool.query, release: () => {} }),
     query: async (sql, args) => {
       if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return inserts.push([sql]), { rows: [] };
+      if (sql.includes("to_regclass('public.story_verdicts')")) return { rows: [{ verdicts: true, push: true, apns: true }] };
       if (sql.includes("INSERT INTO article_lines")) return inserts.push(["line", ...args]), { rows: [] };
       if (sql.includes("INSERT INTO story_sections")) return inserts.push(["section", ...args]), { rows: [] };
       if (sql.includes("SET is_development = false")) return inserts.push(["demote", ...args]), { rows: [] };
