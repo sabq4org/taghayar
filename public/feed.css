@@ -225,7 +225,8 @@
   overflow: hidden;
 }
 @media (min-width: 821px) {
-  .row.start {
+  .row.start,
+  .row.still {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 }

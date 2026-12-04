@@ -440,6 +440,11 @@ test("a story with only its first report shows the lead, not a zero counter", ()
   assert.match(moved, /^<article class="row">/);
   assert.match(moved, /class="pulse"><strong>1<\/strong><span>تطور في آخر ساعتين/);
   assert.match(moved, /<b>الجديد:<\/b> إضافة من مصدر ثان/);
+  const resting = card({ ...first, outlets: 2, developments: 2, recent_devs: 0, created_at: new Date("2026-12-03T08:00:00Z"), latest_title: "إضافة أقدم" });
+  assert.match(resting, /^<article class="row still">/);
+  assert.doesNotMatch(resting, /class="pulse"|آخر ساعتين/);
+  assert.match(resting, /class="delta"/);
+  assert.match(resting, /<b>آخر تطور:<\/b> إضافة أقدم/);
 });
 
 test("a story entry says what its report added and keeps what the client script reads", () => {
