@@ -29,3 +29,15 @@ CREATE TABLE IF NOT EXISTS story_verdicts (
   model      text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Claude's check of whether a story is the same as another active story (lib/linker.js).
+-- same_as is the story it matched; merged_at is set once its articles and followers
+-- moved there, and links to it redirect. article_id is the latest article checked.
+CREATE TABLE IF NOT EXISTS story_links (
+  story_id   bigint PRIMARY KEY REFERENCES stories (id),
+  article_id bigint,
+  same_as    bigint REFERENCES stories (id),
+  reason     text,
+  merged_at  timestamptz,
+  checked_at timestamptz NOT NULL DEFAULT now()
+);
