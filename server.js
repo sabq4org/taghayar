@@ -26,7 +26,7 @@ import { posTablesReady, loadSpending } from "./lib/pos-db.js";
 import { spendingPage, cityPage, cityKeys } from "./lib/pos-views.js";
 import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
 import { llmCaller, llmTablesReady, enrichDue, enrichMoving, enrichStory, SECTIONS, judgeDue, verdictsReady, verdictsFor } from "./lib/llm.js";
-import { linkDue, linksReady, mergedInto, resolveStories, aliasesOf } from "./lib/linker.js";
+import { linkDue, linksReady, mergedInto, resolveStories } from "./lib/linker.js";
 import { cleanEvent, countEvent, metricsTablesReady, metricsReport, metricsPage } from "./lib/metrics.js";
 import { cleanToken, cleanAlertMode, followApns, followApnsMany, unfollowApns, removeApnsDevice, followedApns, apnsStatus, setApnsMode, apnsTablesReady, apnsDailyTablesReady, sendApnsDue, apnsSender } from "./lib/apns.js";
 import { sendApnsDigestDue } from "./lib/apns-digest.js";
@@ -247,12 +247,6 @@ export function clientIp(req) {
 }
 
 // `db` may be a pool or a function returning the pool once the schema is ready.
-// Followed ids plus the ids of stories merged into them, which clients may still hold.
-async function withAliases(db, ids, known = null) {
-  const aliases = known ?? await aliasesOf(db, ids);
-  return [...ids, ...ids.flatMap((id) => aliases.get(id) || [])];
-}
-
 export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false, apns = () => false, apnsDaily = () => false, metrics = () => false, metricsKey = "", llm = () => false, judge = () => false, editorialKey = "" }) {
   const origin = String(baseUrl || "https://taghayar.com").replace(/\/+$/, "");
   const allowReport = rateLimiter(10, 60_000);
@@ -486,22 +480,22 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
           return send(res, 204, "", "text/plain");
         }
         if (action === "status") {
-          return send(res, 200, JSON.stringify({ stories: await withAliases(db, await followedStories(db, sub)) }), "application/json; charset=utf-8", { "cache-control": "no-store" });
+          return send(res, 200, JSON.stringify({ stories: await followedStories(db, sub) }), "application/json; charset=utf-8", { "cache-control": "no-store" });
         }
         if (action === "follow" && Array.isArray(body.storyIds)) {
           const ids = body.storyIds.map(String);
           if (!ids.length || ids.length > 100 || !ids.every((id) => /^\d{1,15}$/.test(id))) return send(res, 400, "", "text/plain");
-          await followStories(db, sub, [...new Set((await resolveStories(db, ids)).values())]);
+          await followStories(db, sub, await resolveStories(db, ids));
           return send(res, 204, "", "text/plain");
         }
         const asked = String(body.storyId ?? "");
         if (!/^\d{1,15}$/.test(asked)) return send(res, 400, "", "text/plain");
         const storyId = (await resolveStories(db, [asked])).get(asked);
         if (action === "follow") {
-          const ok = await followStory(db, sub, storyId);
+          const ok = await followStory(db, sub, storyId, asked);
           return send(res, ok ? 204 : 404, "", "text/plain");
         }
-        await unfollowStory(db, sub, storyId);
+        await unfollowStory(db, sub, storyId, asked);
         return send(res, 204, "", "text/plain");
       }
       const apnsMatch = p.match(/^\/api\/apns\/(follow|unfollow|unsubscribe|status|mode)$/);
@@ -521,11 +515,9 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
           return send(res, 204, "", "text/plain");
         }
         if (action === "status") {
-          if (!apnsDailyOn()) return send(res, 200, JSON.stringify({ stories: await withAliases(db, await followedApns(db, dev)) }), JSON_TYPE, { "cache-control": "no-store" });
+          if (!apnsDailyOn()) return send(res, 200, JSON.stringify({ stories: await followedApns(db, dev) }), JSON_TYPE, { "cache-control": "no-store" });
           const status = await apnsStatus(db, dev);
-          const aliases = await aliasesOf(db, status.stories);
-          for (const [into, old] of aliases) for (const id of old) if (status.modes[into]) status.modes[id] = status.modes[into];
-          return send(res, 200, JSON.stringify({ ...status, stories: await withAliases(db, status.stories, aliases), capabilities: { daily: true } }), JSON_TYPE, { "cache-control": "no-store" });
+          return send(res, 200, JSON.stringify({ ...status, capabilities: { daily: true } }), JSON_TYPE, { "cache-control": "no-store" });
         }
         if (action === "mode") {
           const asked = String(body.storyId ?? "");
@@ -537,17 +529,17 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         if (action === "follow" && Array.isArray(body.storyIds)) {
           const ids = body.storyIds.map(String);
           if (!ids.length || ids.length > 100 || !ids.every((id) => /^\d{1,15}$/.test(id))) return send(res, 400, "", "text/plain");
-          await followApnsMany(db, dev, [...new Set((await resolveStories(db, ids)).values())], requestedMode);
+          await followApnsMany(db, dev, await resolveStories(db, ids), requestedMode);
           return send(res, 204, "", "text/plain");
         }
         const asked = String(body.storyId ?? "");
         if (!/^\d{1,15}$/.test(asked)) return send(res, 400, "", "text/plain");
         const storyId = (await resolveStories(db, [asked])).get(asked);
         if (action === "follow") {
-          const ok = await followApns(db, dev, storyId, requestedMode);
+          const ok = await followApns(db, dev, storyId, requestedMode, asked);
           return send(res, ok ? 204 : 404, "", "text/plain");
         }
-        await unfollowApns(db, dev, storyId);
+        await unfollowApns(db, dev, storyId, asked);
         return send(res, 204, "", "text/plain");
       }
       if (!isRead && !reportMatch && !pushMatch && !apnsMatch) return send(res, 405, "", "text/plain", { allow: "GET, HEAD" });
