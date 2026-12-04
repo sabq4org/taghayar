@@ -103,7 +103,7 @@ test("apns: follow, send, throttle, quiet hours, 410 and expiry; app read API", 
     assert.equal(sent[0].aps.alert.body, "تطور 2 / عكاظ");
     assert.equal(sent[0].sandbox, true);
     assert.equal(sent[0].storyId, storyId);
-    assert.equal(sent[0].developmentCount, 2);
+    assert.equal(sent[0].developmentCount, 1, "the opening is not a subsequent development");
     assert.equal(sent[0].outlets, 1);
     assert.deepEqual(sent[0].devs.map((d) => d.title), ["تطور 1", "تطور 2"], "includes the one that existed at follow time");
 
@@ -184,6 +184,8 @@ test("apns: follow, send, throttle, quiet hours, 410 and expiry; app read API", 
     // Routes and the app read API.
     await addArticle(new Date("2026-12-05T07:30:00Z"), { source: "sabq", dev: false, url: "javascript:alert(1)" });
     await addArticle(new Date("2026-12-05T07:40:00Z"), { source: "sabq", dev: true });
+    await db.query('UPDATE articles SET title = $2 WHERE story_id = $1 AND published_at = $3',
+      [storyId, "وزارة التعليم تعلق الدراسة الحضورية غدا في جميع مدارس الرياض بسبب السيول", new Date("2026-12-05T07:40:00Z")]);
     const now = new Date("2026-12-05T08:00:00Z");
     const on = http.createServer(createApp({ db, apns: true, clock: () => now }));
     const off = http.createServer(createApp({ db, clock: () => now }));
@@ -231,9 +233,7 @@ test("apns: follow, send, throttle, quiet hours, 410 and expiry; app read API", 
       assert.equal(st.createdAt, t0.toISOString());
       const times = st.developments.map((d) => d.at);
       assert.deepEqual(times, [...times].sort(), "oldest first");
-      const withRepeat = st.developments.find((d) => d.repeats.length);
-      assert.equal(withRepeat.repeats[0].url, null, "unsafe url dropped");
-      assert.equal(withRepeat.repeats[0].source, "سبق");
+      assert.ok(st.developments.every((d) => d.repeats.length === 0), "pure republications are private");
       assert.match(st.developments[0].url, /^https:\/\//);
       assert.equal(typeof st.developments[0].fetchedAt, "string");
       const missing = await get("/api/app/story/999999");
@@ -264,5 +264,5 @@ test("app: «من غطّاها» counts every article per outlet, most first; ar
   const row = { id: 7, title: "قصة", outlets: 2, developments: 3, created_at: at, latest_title: "آخر", latest_source: "واس", latest_at: at };
   const out = appArchive({ stories: [row], total: 61, page: 2, pageSize: 30 });
   assert.equal(out.totalPages, 3);
-  assert.deepEqual(out.stories[0], { id: "7", title: "قصة", outlets: 2, developments: 3, createdAt: at.toISOString(), latest: { title: "آخر", source: "واس", at: at.toISOString() } });
+  assert.deepEqual(out.stories[0], { id: "7", title: "قصة", outlets: 2, contributingOutlets: 2, developments: 3, createdAt: at.toISOString(), latest: { title: "آخر", source: "واس", at: at.toISOString() } });
 });

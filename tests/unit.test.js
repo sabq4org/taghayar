@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { decodeEntities, plainText, normalize, tokens } from "../lib/text.js";
-import { parseFeed, safeUrl, parseSpaNews, isSpaFeed } from "../lib/feeds.js";
+import { readPublisherByline, parseFeed, safeUrl, parseSpaNews, isSpaFeed } from "../lib/feeds.js";
 import { assign, isDevelopment } from "../lib/cluster.js";
 import { esc, counted, outletsText, developmentsOf, storyPage, movingPage, archivePage, followingPage, messagePage, sitemapXml, rssXml, jsonLd, ago } from "../lib/views.js";
 
@@ -33,13 +33,14 @@ test("an outlet's rewording of a story joins it (Asharq Al-Awsat and RT, 3 Dec 2
 test("RSS parsing keeps safe links and plain text only", () => {
   const xml = `<?xml version="1.0"?><rss version="2.0"><channel>
     <item><title><![CDATA[خبر <b>أول</b>]]></title><link>https://example.com/a?x=1&amp;y=2</link>
-      <description><![CDATA[<p>ملخص &quot;مهم&quot;</p>]]></description><pubDate>Thu, 03 Dec 2026 10:00:00 GMT</pubDate></item>
+      <dc:creator>المواطن - واس</dc:creator><description><![CDATA[<p>ملخص &quot;مهم&quot;</p>]]></description><pubDate>Thu, 03 Dec 2026 10:00:00 GMT</pubDate></item>
     <item><title>رابط خطر</title><link>javascript:alert(1)</link></item>
     <item><title>بلا تاريخ</title><link>https://example.com/b</link></item>
   </channel></rss>`;
   const items = parseFeed(xml);
   assert.equal(items.length, 2);
   assert.equal(items[0].title, "خبر أول");
+  assert.equal(items[0].byline, "المواطن - واس");
   assert.equal(items[0].url, "https://example.com/a?x=1&y=2");
   assert.equal(items[0].summary, 'ملخص "مهم"');
   assert.equal(items[0].publishedAt.toISOString(), "2026-12-03T10:00:00.000Z");
@@ -47,12 +48,20 @@ test("RSS parsing keeps safe links and plain text only", () => {
   assert.equal(safeUrl("data:text/html,x"), "");
 });
 
+test("resolve a missing carrier byline from the publisher article metadata", async () => {
+  const article = { sourceId: "almowaten", url: "https://www.almowaten.net/2026/12/story/" };
+  const fetch = async () => new Response('<script type="application/ld+json">{"@type":"NewsArticle","author":{"name":"المواطن - واس"}}</script>');
+  assert.equal(await readPublisherByline(article, fetch), "المواطن - واس");
+  assert.equal(await readPublisherByline({ ...article, url: "https://other.example/news/" }, fetch), null);
+});
+
 test("Atom entries are parsed", () => {
   const xml = `<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>tag:1</id><title>عنوان</title>
-    <link rel="alternate" href="https://example.com/x"/><updated>2026-12-03T10:00:00Z</updated><summary>نص</summary></entry></feed>`;
+    <link rel="alternate" href="https://example.com/x"/><updated>2026-12-03T10:00:00Z</updated><summary>نص</summary><author><name>المواطن - واس</name></author></entry></feed>`;
   const [item] = parseFeed(xml);
   assert.equal(item.url, "https://example.com/x");
   assert.equal(item.guid, "tag:1");
+  assert.equal(item.byline, "المواطن - واس");
 });
 
 test("SPA (واس) news JSON: section label and dateline dropped, Arabic only, safe ids", () => {
@@ -126,6 +135,16 @@ test("repeats attach to the development before them", () => {
   assert.deepEqual(devs.map((d) => [d.id, d.repeats.map((r) => r.id)]), [[1, [2]], [3, [4]]]);
 });
 
+test("repeats fetched before the first marked development attach to the opening", () => {
+  const devs = developmentsOf([
+    { id: 1, is_development: false },
+    { id: 2, is_development: false },
+    { id: 3, is_development: true },
+    { id: 4, is_development: false },
+  ]);
+  assert.deepEqual(devs.map((d) => [d.id, d.repeats.map((r) => r.id)]), [[3, [1, 2, 4]]]);
+});
+
 test("pages escape feed text and drop unsafe links", () => {
   const now = new Date("2026-12-03T12:00:00Z");
   const evil = '<script>alert("x")</script>';
@@ -142,7 +161,68 @@ test("pages escape feed text and drop unsafe links", () => {
   assert.ok(!html.includes("javascript:"));
   assert.ok(html.includes(esc(evil)));
   const empty = movingPage({ stories: [], outlets: 12, now, baseUrl: "https://taghayar.com" });
-  assert.ok(empty.includes("لا قصص بعد"));
+  assert.ok(empty.includes("لا قصص جديدة الآن"));
+});
+
+test("story page renders the latest development once and keeps every development anchor", () => {
+  const at = (iso) => new Date(iso);
+  const articles = [
+    { id: 11, title: "التطور الأول", summary: "ملخص أول", url: "https://a.example/1", published_at: at("2026-12-02T20:00:00Z"), fetched_at: at("2026-12-02T20:01:00Z"), is_development: true, source_id: "a", source_name: "مصدر أ" },
+    { id: 12, title: "نسخة التطور الأول", summary: "", url: "https://b.example/1", published_at: at("2026-12-02T20:10:00Z"), fetched_at: at("2026-12-02T20:11:00Z"), is_development: false, source_id: "b", source_name: "مصدر ب" },
+    { id: 13, title: "التطور الأوسط", summary: "ملخص أوسط", url: "https://b.example/2", published_at: at("2026-12-03T20:00:00Z"), fetched_at: at("2026-12-03T20:01:00Z"), is_development: true, source_id: "b", source_name: "مصدر ب" },
+    { id: 14, title: "نسخة التطور الأوسط", summary: "", url: "https://a.example/2", published_at: at("2026-12-03T20:10:00Z"), fetched_at: at("2026-12-03T20:11:00Z"), is_development: false, source_id: "a", source_name: "مصدر أ" },
+    { id: 15, title: "التطور الأخير", summary: "ملخص أخير", url: "https://b.example/3", published_at: at("2026-12-04T20:00:00Z"), fetched_at: at("2026-12-04T20:01:00Z"), is_development: true, source_id: "b", source_name: "مصدر ب" },
+    { id: 16, title: "نسخة التطور الأخير", summary: "", url: "https://a.example/3", published_at: at("2026-12-04T20:10:00Z"), fetched_at: at("2026-12-04T20:11:00Z"), is_development: false, source_id: "a", source_name: "مصدر أ" },
+  ];
+  const html = storyPage({ story: { id: 7, title: "قصة" }, articles, outlets: 2, now: at("2026-12-04T12:00:00Z"), baseUrl: "https://taghayar.com" });
+  assert.equal((html.match(/id="dev-15"/g) || []).length, 1, "latest anchor appears once");
+  assert.match(html, /<section class="now latest-dev" id="dev-15"/);
+  assert.doesNotMatch(html, /<article class="dev" id="dev-15"/);
+  assert.match(html, /id="dev-11"/);
+  assert.match(html, /شارك هذا التطور/);
+  assert.match(html, /أبلغ عن هذا التطور/);
+  assert.doesNotMatch(html, /نسخة التطور الأخير/);
+  assert.match(html, /الأربعاء/);
+  assert.match(html, /الخميس/);
+});
+
+test("the opening development is neutral until a real development exists", () => {
+  const now = new Date("2026-12-04T12:00:00Z");
+  const html = storyPage({
+    story: { id: 8, title: "قصة الافتتاح" },
+    articles: [
+      { id: 21, title: "الافتتاحية", summary: "ملخص الافتتاحية", url: "https://a.example/1", published_at: now, fetched_at: now, is_development: true, source_id: "a", source_name: "مصدر أ", new_line: "صياغة تحليلية" },
+      { id: 22, title: "نسخة الافتتاحية", summary: "", url: "https://b.example/1", published_at: now, fetched_at: now, is_development: false, source_id: "b", source_name: "مصدر ب" },
+    ],
+    outlets: 2,
+    now,
+    baseUrl: "https://taghayar.com",
+  });
+  assert.match(html, /class="now opening-card" id="dev-21"/);
+  assert.match(html, /بداية القصة/);
+  assert.doesNotMatch(html, /ما أضافه/);
+  assert.doesNotMatch(html, /آخر تطور/);
+  assert.doesNotMatch(html, /article:modified_time/);
+  assert.doesNotMatch(html, /نسخة الافتتاحية/);
+  assert.match(html, /data-report="8" data-article="21"/);
+  assert.match(html, /href="#dev-21"/);
+  assert.match(html, /قصة الافتتاح/);
+});
+
+test("moving and archive cards keep an opening neutral", () => {
+  const now = new Date("2026-12-04T12:00:00Z");
+  const story = {
+    id: 31, title: "قصة قائمة", created_at: now, last_development_at: now,
+    outlets: 2, developments: 1, recent_devs: 1, repeats_since: 0,
+    latest_id: 301, latest_title: "عنوان الافتتاح", latest_source: "مصدر أ",
+    latest_at: now, devs_fetched_at: now, hourly: [0, 0, 0, 0, 0, 1],
+  };
+  const moving = movingPage({ stories: [story], outlets: 2, now, baseUrl: "https://taghayar.com" });
+  assert.match(moving, /بداية القصة:/);
+  assert.doesNotMatch(moving, /الجديد:/);
+  const archive = archivePage({ stories: [story], page: 1, totalPages: 1, total: 1, outlets: 2, now, baseUrl: "https://taghayar.com" });
+  assert.match(archive, /بداية القصة:/);
+  assert.doesNotMatch(archive, /آخر تطور:/);
 });
 
 test("search engines list only stories several outlets covered", () => {
@@ -152,8 +232,7 @@ test("search engines list only stories several outlets covered", () => {
   const single = page([art(1, "a"), art(2, "a")]);
   assert.ok(single.includes('<meta name="robots" content="noindex">'), "one outlet: noindex");
   const shared = page([art(1, "a"), art(2, "b")]);
-  assert.ok(shared.includes('<meta name="robots" content="max-image-preview:large">'), "two outlets: indexable with large image preview");
-  assert.ok(!shared.includes('content="noindex"'));
+  assert.ok(shared.includes('<meta name="robots" content="noindex">'), "a repeat-only second outlet does not make the story indexable");
   assert.ok(shared.includes('<link rel="canonical" href="https://taghayar.com/story/9">'));
   assert.ok(shared.includes('<meta property="og:type" content="article">'));
   assert.ok(shared.includes('<meta property="og:url" content="https://taghayar.com/story/9">'));

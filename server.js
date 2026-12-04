@@ -25,7 +25,9 @@ import { spendingPage, cityPage, cityKeys } from "./lib/pos-views.js";
 import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
 import { llmCaller, llmTablesReady, enrichDue, enrichMoving, enrichStory, SECTIONS } from "./lib/llm.js";
 import { cleanEvent, countEvent, metricsTablesReady, metricsReport, metricsPage } from "./lib/metrics.js";
-import { cleanToken, followApns, followApnsMany, unfollowApns, removeApnsDevice, followedApns, apnsTablesReady, sendApnsDue, apnsSender } from "./lib/apns.js";
+import { cleanToken, cleanAlertMode, followApns, followApnsMany, unfollowApns, removeApnsDevice, followedApns, apnsStatus, setApnsMode, apnsTablesReady, apnsDailyTablesReady, sendApnsDue, apnsSender } from "./lib/apns.js";
+import { sendApnsDigestDue } from "./lib/apns-digest.js";
+import { editorialDesk } from "./lib/editorial-desk.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -115,12 +117,14 @@ const iso = (d) => new Date(d).toISOString();
 // JSON for the iOS app, built from the same queries as the web pages.
 export function appNow(stories, outlets, sections = null) {
   return {
+    selectionVersion: 1,
     outlets,
     ...(sections ? { sections: Object.entries(sections).map(([key, label]) => ({ key, label })) } : {}),
     stories: stories.map((s) => ({
       id: String(s.id),
       title: s.title,
       outlets: s.outlets,
+      contributingOutlets: s.outlets,
       developments: s.developments,
       recentDevs: s.recent_devs,
       latest: { id: String(s.latest_id), title: s.latest_title, line: s.latest_line ?? null, source: s.latest_source, at: iso(s.latest_at), fetchedAt: iso(s.latest_fetched_at) },
@@ -144,6 +148,7 @@ export function appArchive({ stories, total, page, pageSize }) {
       id: String(s.id),
       title: s.title,
       outlets: s.outlets,
+      contributingOutlets: s.outlets,
       developments: s.developments,
       createdAt: iso(s.created_at),
       latest: { title: s.latest_title, source: s.latest_source, at: iso(s.latest_at) },
@@ -174,13 +179,15 @@ export function outletMix(articles) {
 
 export function appStoryJson({ story, articles }) {
   const link = (u) => safeHref(u) || null;
+  const contributions = articles.filter((a) => a.is_development);
+  const contributors = outletMix(contributions);
   return {
     id: String(story.id),
     title: story.title,
     section: story.section ?? null,
     createdAt: iso(story.created_at),
-    outlets: new Set(articles.map((a) => a.source_id)).size,
-    developments: developmentsOf(articles).map((d) => ({
+    outlets: contributors.length,
+    developments: developmentsOf(contributions).map((d) => ({
       id: String(d.id),
       title: d.title,
       summary: appSummary(d.summary, d.title),
@@ -192,8 +199,8 @@ export function appStoryJson({ story, articles }) {
       fetchedAt: iso(d.fetched_at),
       repeats: d.repeats.map((r) => ({ source: r.source_name, sourceId: r.source_id, title: r.title, url: link(r.url), at: iso(r.published_at) })),
     })),
-    // «من غطّاها»: every article counted per outlet, most first, as the story page shows it.
-    outletMix: outletMix(articles),
+    // Only publications that originated information contribute to this list.
+    outletMix: contributors,
   };
 }
 
@@ -248,11 +255,12 @@ export function clientIp(req) {
 }
 
 // `db` may be a pool or a function returning the pool once the schema is ready.
-export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false, apns = () => false, metrics = () => false, metricsKey = "", llm = () => false }) {
+export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false, apns = () => false, apnsDaily = () => false, metrics = () => false, metricsKey = "", llm = () => false, editorialKey = "" }) {
   const origin = String(baseUrl || "https://taghayar.com").replace(/\/+$/, "");
   const allowReport = rateLimiter(10, 60_000);
   const allowPush = rateLimiter(60, 60_000);
   const apnsOn = typeof apns === "function" ? apns : () => apns;
+  const apnsDailyOn = typeof apnsDaily === "function" ? apnsDaily : () => apnsDaily;
   const pushOn = typeof push === "function" ? push : () => push;
   const metricsOn = typeof metrics === "function" ? metrics : () => metrics;
   const llmOn = typeof llm === "function" ? llm : () => llm;
@@ -306,6 +314,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         return send(res, 301, "", "text/plain; charset=utf-8", { location: `${clean}${url.search}` });
       }
       const db = getDb();
+      if (p === "/internal/editorial") return await editorialDesk(req, res, { db, key: editorialKey, origin, send });
       if (isRead && STATIC.has(p)) {
         const [file, type] = STATIC.get(p);
         const body = await readFile(path.join(ROOT, file));
@@ -400,7 +409,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
           .split(",")
           .filter((id) => /^\d{1,15}$/.test(id))
           .slice(0, 100);
-        const rows = await developmentsFor(db, ids, now);
+        const rows = await developmentsFor(db, ids, now, llmOn());
         return send(res, 200, JSON.stringify(rows), "application/json; charset=utf-8", { "cache-control": "no-store" });
       }
       if (isRead && p === "/api/app/now") {
@@ -442,7 +451,15 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       const reportMatch = p.match(/^\/api\/stories\/(\d{1,15})\/report$/);
       if (req.method === "POST" && reportMatch) {
         if (!allowReport(clientIp(req))) return send(res, 429, "", "text/plain");
-        const ok = await addReport(db, reportMatch[1]);
+        let articleId = null;
+        if (Number(req.headers["content-length"]) > 0 || req.headers["transfer-encoding"]) {
+          const body = await readJson(req);
+          if (typeof body?.articleId !== "string" || !/^\d{1,15}$/.test(body.articleId)) {
+            return send(res, 400, "", "text/plain");
+          }
+          articleId = body.articleId;
+        }
+        const ok = await addReport(db, reportMatch[1], articleId);
         return send(res, ok ? 204 : 404, "", "text/plain");
       }
       const pushMatch = p.match(/^\/api\/push\/(follow|unfollow|unsubscribe|status)$/);
@@ -475,7 +492,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         await unfollowStory(db, sub, storyId);
         return send(res, 204, "", "text/plain");
       }
-      const apnsMatch = p.match(/^\/api\/apns\/(follow|unfollow|unsubscribe|status)$/);
+      const apnsMatch = p.match(/^\/api\/apns\/(follow|unfollow|unsubscribe|status|mode)$/);
       if (req.method === "POST" && apnsMatch) {
         if (!apnsOn()) return send(res, 404, "", "text/plain");
         if (!allowPush(clientIp(req))) return send(res, 429, "", "text/plain");
@@ -484,23 +501,33 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         if (!token || typeof body.sandbox !== "boolean") return send(res, 400, "", "text/plain");
         const dev = { token, sandbox: body.sandbox };
         const action = apnsMatch[1];
+        const requestedMode = body.mode === undefined ? "instant" : cleanAlertMode(body.mode, "");
+        if (!requestedMode) return send(res, 400, "", "text/plain");
+        if ((requestedMode === "daily" || (action === "follow" && requestedMode === "mute")) && !apnsDailyOn()) return send(res, 404, "", "text/plain");
         if (action === "unsubscribe") {
           await removeApnsDevice(db, token);
           return send(res, 204, "", "text/plain");
         }
         if (action === "status") {
-          return send(res, 200, JSON.stringify({ stories: await followedApns(db, dev) }), JSON_TYPE, { "cache-control": "no-store" });
+          if (!apnsDailyOn()) return send(res, 200, JSON.stringify({ stories: await followedApns(db, dev) }), JSON_TYPE, { "cache-control": "no-store" });
+          return send(res, 200, JSON.stringify({ ...(await apnsStatus(db, dev)), capabilities: { daily: true } }), JSON_TYPE, { "cache-control": "no-store" });
+        }
+        if (action === "mode") {
+          const storyId = String(body.storyId ?? "");
+          if (!/^\d{1,15}$/.test(storyId)) return send(res, 400, "", "text/plain");
+          const ok = await setApnsMode(db, dev, storyId, requestedMode);
+          return send(res, ok ? 204 : 404, "", "text/plain");
         }
         if (action === "follow" && Array.isArray(body.storyIds)) {
           const ids = body.storyIds.map(String);
           if (!ids.length || ids.length > 100 || !ids.every((id) => /^\d{1,15}$/.test(id))) return send(res, 400, "", "text/plain");
-          await followApnsMany(db, dev, [...new Set(ids)]);
+          await followApnsMany(db, dev, [...new Set(ids)], requestedMode);
           return send(res, 204, "", "text/plain");
         }
         const storyId = String(body.storyId ?? "");
         if (!/^\d{1,15}$/.test(storyId)) return send(res, 400, "", "text/plain");
         if (action === "follow") {
-          const ok = await followApns(db, dev, storyId);
+          const ok = await followApns(db, dev, storyId, requestedMode);
           return send(res, ok ? 204 : 404, "", "text/plain");
         }
         await unfollowApns(db, dev, storyId);
@@ -532,10 +559,11 @@ async function main() {
   let spending = false; // true once db/schema_pos.sql has been applied
   let pushSend = null; // set once db/schema_push.sql is applied and VAPID keys exist
   let apnsSend = null; // set once db/schema_apns.sql is applied and the APNs keys exist
+  let apnsDaily = false; // true once the daily-mode migration is applied
   let metricsOn = false; // true once db/schema_metrics.sql is applied
   let llmCall = null; // set once db/schema_llm.sql is applied and ANTHROPIC_API_KEY exists
   const server = http.createServer(
-    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), apns: () => Boolean(apnsSend), metrics: () => metricsOn, llm: () => Boolean(llmCall), metricsKey: process.env.METRICS_KEY || "", baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
+    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), apns: () => Boolean(apnsSend), apnsDaily: () => Boolean(apnsDaily), metrics: () => metricsOn, llm: () => Boolean(llmCall), metricsKey: process.env.METRICS_KEY || "", editorialKey: process.env.EDITORIAL_KEY || "", baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
   );
   server.listen(port, () => console.log(`listening on ${port}`));
   if (!pool) {
@@ -562,12 +590,12 @@ async function main() {
         console.error(JSON.stringify({ level: "error", event: "llm-first", message: err.message }));
       }
     }
-    for (const [event, send, run] of [["push", pushSend, sendDue], ["apns", apnsSend, sendApnsDue]]) {
+    for (const [event, send, run] of [["push", pushSend, sendDue], ["apns", apnsSend, sendApnsDue], ["apns-digest", apnsDaily ? apnsSend : null, sendApnsDigestDue]]) {
       if (!send) continue;
       try {
         const r = await run(pool, { send, hold: Boolean(llmCall) });
         if (r.sent || r.failed || r.removed || r.expired) console.log(JSON.stringify({ level: "info", event, ...r }));
-        if (metricsOn && r.sent) await countEvent(pool, { kind: "alert_sent", platform: event === "apns" ? "ios" : "web" }, { by: r.sent });
+        if (metricsOn && r.sent) await countEvent(pool, { kind: "alert_sent", platform: event.startsWith("apns") ? "ios" : "web" }, { by: r.sent });
       } catch (err) {
         console.error(JSON.stringify({ level: "error", event, message: err.message }));
       }
@@ -614,6 +642,7 @@ async function main() {
         if (!sender) return true; // no keys: nothing to wait for
         if (!(await apnsTablesReady(pool))) return false;
         apnsSend = sender;
+        apnsDaily = await apnsDailyTablesReady(pool);
         console.log("apns tables ready: iOS follow alerts enabled");
         return true;
       } catch (err) {

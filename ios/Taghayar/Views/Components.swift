@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The site's mark: the same polygon styles.css clips `.mark` with, filled in the brand green.
+/// The site's mark: the same polygon styles.css clips `.mark` with, filled in the brand color.
 struct BrandMark: View {
     var size: CGFloat = 30
 
@@ -18,7 +18,9 @@ struct BrandMark: View {
                 if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
             }
             p.closeSubpath()
-            ctx.fill(p, with: .color(Theme.green))
+            ctx.fill(p, with: .color(Theme.brand))
+            ctx.clip(to: p)
+            ctx.fill(Path(CGRect(x: sz.width * 0.71, y: 0, width: sz.width * 0.29, height: sz.height * 0.40)), with: .color(Theme.accent))
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -28,15 +30,15 @@ struct BrandMark: View {
 /// Logo and name, as the site's masthead shows them.
 struct BrandBar: View {
     var body: some View {
-        HStack(spacing: 8) {
-            BrandMark(size: 32)
-            (Text("وش تغيّر") + Text("؟").foregroundColor(Theme.green))
-                .font(.plex(28, bold: true, relativeTo: .title2))
+        HStack(spacing: 5) {
+            BrandMark(size: 37)
+            (Text("وش تغيّر") + Text("؟").foregroundColor(Theme.brand))
+                .font(.plex(34, bold: true, relativeTo: .largeTitle))
                 .foregroundStyle(Theme.ink)
             Spacer()
         }
         .padding(.top, 4)
-        .padding(.bottom, 14)
+        .padding(.bottom, 4)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("وش تغيّر؟")
         .accessibilityAddTraits(.isHeader)
@@ -56,7 +58,7 @@ struct CardBox<Content: View>: View {
     }
 }
 
-/// «الجديد:» / «آخر تطور:» box: a soft green panel with a bar on its trailing edge.
+/// «الجديد:» / «آخر تطور:» box: a tinted panel with a bar on its trailing edge.
 struct DeltaBox: View {
     let label: String?
     let text: String
@@ -75,15 +77,15 @@ struct DeltaBox: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(hex: 0xF0F4E8))
+        .background(Theme.updateBackground)
         .overlay(alignment: .trailing) {
-            Rectangle().fill(Color(hex: 0x8DB65A)).frame(width: 3)
+            Rectangle().fill(Theme.updateEdge).frame(width: 3)
         }
         .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 }
 
-/// «تابع القصة» / «تتابعها»: outline when not following, mint when following (as on the site).
+/// «تابع القصة» / «تتابعها»: outline when not following, accent when following (as on the site).
 struct FollowChip: View {
     @Environment(AppModel.self) private var model
     let id: String
@@ -98,7 +100,7 @@ struct FollowChip: View {
                 .font(.plex(15, bold: true))
                 .foregroundStyle(Theme.dark)
                 .padding(.horizontal, 18).padding(.vertical, 10)
-                .background(on ? Theme.mint : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                .background(on ? Theme.accent : Color.clear, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(on ? Color.clear : Theme.rule, lineWidth: 1.5))
         }
         .buttonStyle(.plain)

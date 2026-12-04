@@ -1,19 +1,43 @@
 import SwiftUI
 import CoreText
 
-/// The site's palette (styles.css) and its typeface, IBM Plex Sans Arabic.
+/// The first value is the classic palette. Disable the trial to restore it throughout the app.
 enum Theme {
-    static let ink = Color(hex: 0x182921)
-    static let muted = Color(hex: 0x58675E)
-    static let paper = Color(hex: 0xF9FAF6)
-    static let rule = Color(hex: 0xD7DFD5)
-    static let green = Color(hex: 0x164E40)
-    static let dark = Color(hex: 0x103E34)
-    static let mint = Color(hex: 0xE0EFB2)
+    static let usesBabyBlue = false
+
+    private static func color(_ classic: UInt32, _ blue: UInt32) -> Color {
+        Color(hex: usesBabyBlue ? blue : classic)
+    }
+
+    static let ink = color(0x182921, 0x14283F)
+    static let muted = color(0x58675E, 0x485C70)
+    static let paper = color(0xF9FAF6, 0xF7FAFD)
+    static let rule = color(0xD7DFD5, 0xD6E1ED)
+    static let brand = color(0x164E40, 0x234775)
+    static let dark = color(0x103E34, 0x172F54)
+    static let accent = color(0xE0EFB2, 0x93C5FD)
     static let card = Color.white
-    static let soft = Color(hex: 0xE9EDE7)
-    static let onGreenMuted = Color(hex: 0xBFD3C6)
-    static let alert = Color(hex: 0xB42318)
+    static let soft = color(0xE9EDE7, 0xE8F1FC)
+    static let onBrandMuted = color(0xBFD3C6, 0xC9DFF9)
+    static let onBrandHeading = usesBabyBlue ? accent : Color.white
+    static let alert = color(0xB42318, 0x8E221B)
+
+    static let latestBackground = brand
+    static let latestTitle = Color.white
+    static let latestBody = Color.white.opacity(0.9)
+    static let latestSummary = Color.white.opacity(0.88)
+    static let latestCaption = usesBabyBlue ? Color.white.opacity(0.85) : onBrandMuted
+    static let latestAction = usesBabyBlue ? Color.white : accent
+    static let latestAlert = usesBabyBlue ? Color(hex: 0xFFD6D1) : alert
+    static let timelineBadgeBackground = brand
+    static let timelineBadgeText = Color.white
+    static let updateBackground = color(0xF0F4E8, 0xEEF6FF)
+    static let updateEdge = color(0x8DB65A, 0x74A9E1)
+    static let timelineDot = color(0x9AB09F, 0x7189A2)
+    static let timelineRule = color(0xC9D3C6, 0xB5C9E1)
+    static let bodySecondary = color(0x3C4A42, 0x3C5066)
+    static let chartTrack = color(0xE6EBE3, 0xE3ECF6)
+    static let earlierAlertText = color(0x4B5A51, 0x485C70)
 }
 
 extension Color {

@@ -136,7 +136,7 @@ test("llm: pages show the stored line, the section links, and the headline when 
     { id: 2, title: "ب", summary: "", url: "https://x.sa/2", published_at: now, fetched_at: now, is_development: true, source_id: "sabq", source_name: "سبق", new_line: null },
   ];
   const page = storyPage({ story: { id: 1, title: "قصة", created_at: now }, articles, outlets: 14, now, baseUrl: "https://taghayar.com" });
-  assert.ok(page.includes("<b>ما أضافه:</b> ما أضافه الأول"));
-  assert.equal(page.split('class="added"').length - 1, 1);
+  assert.doesNotMatch(page, /<b>ما أضافه:<\/b> ما أضافه الأول/);
+  assert.equal(page.split('class="added"').length - 1, 0);
   assert.ok(page.includes('data-outlet="spa"'));
 });

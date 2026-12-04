@@ -248,6 +248,7 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
 				TAGHAYAR_BASE_URL = "http://localhost:4195";
+				"TAGHAYAR_BASE_URL[sdk=iphoneos*]" = "https://taghayar.com";
 			};
 			name = Debug;
 		};

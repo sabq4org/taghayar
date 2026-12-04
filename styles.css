@@ -107,7 +107,7 @@ summary:focus-visible {
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
-  font-size: 32px;
+  font-size: 34px;
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: -1.2px;
@@ -119,11 +119,12 @@ summary:focus-visible {
   color: var(--green);
 }
 .mark {
-  width: 33px;
-  height: 33px;
+  width: 37px;
+  height: 37px;
   display: inline-block;
+  position: relative;
   background: var(--green);
-  margin-inline-end: 10px;
+  margin-inline-end: 5px;
   clip-path: polygon(
     0 65%,
     25% 65%,
@@ -142,6 +143,14 @@ summary:focus-visible {
     17% 100%,
     0 100%
   );
+}
+.mark::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto auto;
+  width: 29%;
+  height: 40%;
+  background: var(--mint);
 }
 #nav {
   align-self: stretch;
@@ -636,12 +645,12 @@ button:disabled {
     gap: 0;
   }
   .brand {
-    font-size: 27px;
+    font-size: 34px;
     padding: 11px 0;
   }
   .mark {
-    width: 28px;
-    height: 28px;
+    width: 37px;
+    height: 37px;
   }
   .edition {
     grid-column: 2;

@@ -6,6 +6,9 @@ test("metrics: only known kinds and platforms are counted", () => {
   assert.deepEqual(cleanEvent({ kind: "alert_opened", platform: "ios" }), { kind: "alert_opened", platform: "ios", outlet: "" });
   assert.deepEqual(cleanEvent({ kind: "source_clicked", platform: "web", outlet: "sabq" }), { kind: "source_clicked", platform: "web", outlet: "sabq" });
   assert.deepEqual(cleanEvent({ kind: "dev_read", platform: "ios", outlet: "ignored" }).outlet, "");
+  for (const kind of ["dev_read_alert", "dev_read_story"]) {
+    assert.deepEqual(cleanEvent({ kind, platform: "ios" }), { kind, platform: "ios", outlet: "" });
+  }
   for (const bad of [null, {}, { kind: "alert_sent", platform: "ios" }, { kind: "dev_read", platform: "server" },
     { kind: "source_clicked", platform: "web" }, { kind: "source_clicked", platform: "web", outlet: "<x>" }]) {
     assert.equal(cleanEvent(bad), null, JSON.stringify(bad));
@@ -17,19 +20,21 @@ test("metrics: days are Riyadh calendar days", () => {
   assert.equal(riyadhDay("2026-12-03T21:00:00Z"), "2026-12-04");
 });
 
-test("metrics: the return rate is opened alerts over sent alerts", () => {
+test("metrics: the open rate is opened alerts over sent alerts", () => {
   const r = summarize([
     { day: "2026-12-03", kind: "alert_sent", platform: "ios", outlet: "", n: 8 },
     { day: "2026-12-03", kind: "alert_sent", platform: "web", outlet: "", n: 2 },
     { day: "2026-12-03", kind: "alert_opened", platform: "ios", outlet: "", n: 4 },
+    { day: "2026-12-04", kind: "dev_read_story", platform: "web", outlet: "", n: 7 },
+    { day: "2026-12-03", kind: "dev_read_alert", platform: "ios", outlet: "", n: 2 },
     { day: "2026-12-04", kind: "dev_read", platform: "ios", outlet: "", n: 3 },
     { day: "2026-12-04", kind: "source_clicked", platform: "web", outlet: "okaz", n: 2 },
     { day: "2026-12-04", kind: "source_clicked", platform: "ios", outlet: "sabq", n: 5 },
   ]);
   assert.deepEqual(r.days.map((d) => d.day), ["2026-12-04", "2026-12-03"]);
-  assert.equal(r.days[1].return_rate, 0.4);
-  assert.equal(r.days[0].return_rate, null);
-  assert.deepEqual(r.total, { alert_sent: 10, alert_opened: 4, dev_read: 3, return_rate: 0.4 });
+  assert.equal(r.days[1].open_rate, 0.4);
+  assert.equal(r.days[0].open_rate, null);
+  assert.deepEqual(r.total, { alert_sent: 10, alert_opened: 4, dev_read: 3, dev_read_story: 7, dev_read_alert: 2, open_rate: 0.4 });
   assert.deepEqual(r.outlets, [["sabq", 5], ["okaz", 2]]);
 });
 

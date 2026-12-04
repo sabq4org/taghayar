@@ -23,6 +23,9 @@ struct NowStory: Codable, Identifiable, Hashable, Sendable {
     let createdAt: Date?
     let repeatsSince: Int?
     let devsFetchedAt: Date?
+    /// Number of genuinely contributing outlets, when supplied by the newer server.
+    /// Nil is intentional for legacy payloads whose outlet count may include repeats.
+    var contributingOutlets: Int? = nil
     var section: String? = nil // a key of NowResponse.sections
 }
 
@@ -34,6 +37,9 @@ struct StorySection: Codable, Hashable, Sendable {
 struct NowResponse: Codable, Sendable {
     let outlets: Int
     let stories: [NowStory]
+    /// Present as `1` when the server selected and ordered the stories for the
+    /// main feed. Missing means the legacy feed contract.
+    var selectionVersion: Int? = nil
     var sections: [StorySection]? = nil // present once the server classifies stories
 }
 
@@ -64,7 +70,18 @@ struct StoryDetail: Codable, Identifiable, Sendable {
     let createdAt: Date
     let outlets: Int
     let developments: [Development] // oldest first
-    let outletMix: [OutletCount]? // «من غطّاها», most articles first
+    let outletMix: [OutletCount]? // Older servers also include publishers of duplicate copies.
+
+    // The first available article opens the story, even when a later arrival has an older dateline.
+    var opening: Development? {
+        developments.min { $0.fetchedAt < $1.fetchedAt }
+    }
+
+    var contributingOutlets: [OutletCount] {
+        Dictionary(grouping: developments, by: { $0.sourceId ?? $0.source }).values
+            .compactMap { items in items.first.map { OutletCount(name: $0.source, n: items.count) } }
+            .sorted { $0.n == $1.n ? $0.name < $1.name : $0.n > $1.n }
+    }
 }
 
 struct OutletCount: Codable, Hashable, Sendable {
@@ -86,6 +103,8 @@ struct ArchivePage: Codable, Sendable {
         let developments: Int
         let createdAt: Date
         let latest: Latest
+        /// Number of genuinely contributing outlets; absent on legacy servers.
+        var contributingOutlets: Int? = nil
     }
     let page: Int
     let totalPages: Int
@@ -101,10 +120,17 @@ struct FollowedRow: Codable, Identifiable, Sendable {
         let at: Date
         let fetchedAt: Date
 
+        let source: String?
+        let line: String?
+        let isOpening: Bool?
+
         // Postgres json_agg writes this id as a number; everywhere else ids are strings.
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let n = try? c.decode(Int64.self, forKey: .id) { id = String(n) } else { id = try c.decode(String.self, forKey: .id) }
+            isOpening = try c.decodeIfPresent(Bool.self, forKey: .isOpening)
+            source = try c.decodeIfPresent(String.self, forKey: .source)
+            line = try c.decodeIfPresent(String.self, forKey: .line)
             title = try c.decode(String.self, forKey: .title)
             at = try c.decode(Date.self, forKey: .at)
             fetchedAt = try c.decode(Date.self, forKey: .fetchedAt)
