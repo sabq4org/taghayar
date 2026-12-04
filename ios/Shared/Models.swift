@@ -190,7 +190,7 @@ struct AlertPayload: Sendable {
             guard let id = d["id"] as? String, let title = d["title"] as? String,
                   let at = (d["at"] as? String).flatMap(ISODate.parse),
                   let fetchedAt = (d["fetchedAt"] as? String).flatMap(ISODate.parse) else { return nil }
-            return Dev(id: id, title: title, source: d["source"] as? String ?? "", at: at, fetchedAt: fetchedAt)
+            return Dev(id: id, title: title, line: d["line"] as? String, source: d["source"] as? String ?? "", at: at, fetchedAt: fetchedAt)
         }
     }
 

@@ -8,6 +8,8 @@
 //   APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, APNS_KEY (.p8 text) or APNS_KEY_FILE (path)
 //                           follow alerts for the iOS app; off until set and db/schema_apns.sql is applied
 //   ANTHROPIC_API_KEY       «الجديد» lines and sections by Claude; off until set and db/schema_llm.sql is applied
+//   FEED_JUDGE              on: the main feed follows Claude's story verdicts (stored for comparison otherwise)
+//   STORY_MERGE             on: stories Claude finds to be one are joined (recorded only otherwise)
 //   METRICS_KEY             opens /internal/metrics?key=…; trial counters are on once db/schema_metrics.sql is applied
 // Until the database answers and db/schema.sql has been applied, the server keeps
 // serving the original static demo, so deploying this never takes the site down.
@@ -23,7 +25,8 @@ import { appSummary, esc, layout, movingPage, todayPage, searchPage, storyPage, 
 import { posTablesReady, loadSpending } from "./lib/pos-db.js";
 import { spendingPage, cityPage, cityKeys } from "./lib/pos-views.js";
 import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
-import { llmCaller, llmTablesReady, enrichDue, rankDue, enrichMoving, enrichStory, SECTIONS, CHANGE_KINDS } from "./lib/llm.js";
+import { llmCaller, llmTablesReady, enrichDue, rankDue, enrichMoving, enrichStory, SECTIONS, CHANGE_KINDS, judgeDue, verdictsReady, verdictsFor } from "./lib/llm.js";
+import { linkDue, linksReady, mergedInto, resolveStories } from "./lib/linker.js";
 import { cleanEvent, countEvent, metricsTablesReady, metricsReport, metricsPage } from "./lib/metrics.js";
 import { cleanToken, cleanAlertMode, followApns, followApnsMany, unfollowApns, removeApnsDevice, followedApns, apnsStatus, setApnsMode, apnsTablesReady, apnsDailyTablesReady, sendApnsDue, apnsSender } from "./lib/apns.js";
 import { sendApnsDigestDue } from "./lib/apns-digest.js";
@@ -295,7 +298,7 @@ export function clientIp(req) {
 }
 
 // `db` may be a pool or a function returning the pool once the schema is ready.
-export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false, apns = () => false, apnsDaily = () => false, metrics = () => false, metricsKey = "", llm = () => false, editorialKey = "" }) {
+export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false, apns = () => false, apnsDaily = () => false, metrics = () => false, metricsKey = "", llm = () => false, judge = () => false, editorialKey = "" }) {
   const origin = String(baseUrl || "https://taghayar.com").replace(/\/+$/, "");
   const allowReport = rateLimiter(10, 60_000);
   const allowPush = rateLimiter(60, 60_000);
@@ -305,6 +308,8 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
   const pushOn = typeof push === "function" ? push : () => push;
   const metricsOn = typeof metrics === "function" ? metrics : () => metrics;
   const llmOn = typeof llm === "function" ? llm : () => llm;
+  const judgeOn = typeof judge === "function" ? judge : () => judge;
+  const feedOptions = () => (judgeOn() ? { verdicts: verdictsFor } : {});
   const allowEvent = rateLimiter(120, 60_000);
   const getDb = typeof db === "function" ? db : () => db;
   const spendingOn = typeof spending === "function" ? spending : () => spending;
@@ -385,7 +390,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       const now = clock();
 
       if (isRead && p === "/") {
-        const [all, outlets] = await Promise.all([movingNow(db, now), sourceCount(db)]);
+        const [all, outlets] = await Promise.all([movingNow(db, now, undefined, feedOptions()), sourceCount(db)]);
         const section = url.searchParams.get("section") || "";
         if (section && (!llmOn() || !Object.hasOwn(SECTIONS, section))) {
           return send(res, 301, "", "text/plain; charset=utf-8", { location: "/" });
@@ -460,6 +465,8 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       if (isRead && storyMatch) {
         const [found, outlets] = await Promise.all([storyWithArticles(db, storyMatch[1], now), sourceCount(db)]);
         if (!found || !found.articles.length) {
+          const into = await mergedInto(db, storyMatch[1]);
+          if (into) return send(res, 301, "", "text/plain; charset=utf-8", { location: `/story/${into}` });
           return send(res, 404, messagePage({ title: "لم نجد هذه القصة", text: "قد يكون الرابط غير صحيح.", outlets }));
         }
         if (llmOn()) await enrichStory(db, found);
@@ -470,11 +477,15 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
           .split(",")
           .filter((id) => /^\d{1,15}$/.test(id))
           .slice(0, 100);
-        const rows = await developmentsFor(db, ids, now, llmOn());
-        return send(res, 200, JSON.stringify(rows), "application/json; charset=utf-8", { "cache-control": "no-store" });
+        // A followed story that was merged answers under the id the client asked for.
+        const at = await resolveStories(db, ids);
+        const rows = await developmentsFor(db, [...new Set(at.values())], now, llmOn());
+        const byId = new Map(rows.map((r) => [String(r.id), r]));
+        const answer = ids.filter((id) => byId.has(at.get(id))).map((id) => ({ ...byId.get(at.get(id)), id: at.get(id) === id ? byId.get(id).id : id }));
+        return send(res, 200, JSON.stringify(answer), "application/json; charset=utf-8", { "cache-control": "no-store" });
       }
       if (isRead && p === "/api/app/now") {
-        const [stories, outlets] = await Promise.all([movingNow(db, now), sourceCount(db)]);
+        const [stories, outlets] = await Promise.all([movingNow(db, now, undefined, feedOptions()), sourceCount(db)]);
         if (llmOn()) await enrichMoving(db, stories);
         return send(res, 200, JSON.stringify(appNow(stories, outlets, llmOn() ? SECTIONS : null)), JSON_TYPE, { "cache-control": "no-store" });
       }
@@ -500,7 +511,12 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       }
       const appStory = p.match(/^\/api\/app\/story\/(\d{1,15})$/);
       if (isRead && appStory) {
-        const found = await storyWithArticles(db, appStory[1], now);
+        let found = await storyWithArticles(db, appStory[1], now);
+        if (found && !found.articles.length) {
+          // A story joined to another answers with the story it joined.
+          const into = await mergedInto(db, appStory[1]);
+          if (into) found = await storyWithArticles(db, into, now);
+        }
         if (!found || !found.articles.length) return send(res, 404, "{}", JSON_TYPE, { "cache-control": "no-store" });
         if (llmOn()) await enrichStory(db, found);
         return send(res, 200, JSON.stringify(appStoryJson(found)), JSON_TYPE, { "cache-control": "no-store" });
@@ -553,16 +569,17 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         if (action === "follow" && Array.isArray(body.storyIds)) {
           const ids = body.storyIds.map(String);
           if (!ids.length || ids.length > 100 || !ids.every((id) => /^\d{1,15}$/.test(id))) return send(res, 400, "", "text/plain");
-          await followStories(db, sub, [...new Set(ids)]);
+          await followStories(db, sub, await resolveStories(db, ids));
           return send(res, 204, "", "text/plain");
         }
-        const storyId = String(body.storyId ?? "");
-        if (!/^\d{1,15}$/.test(storyId)) return send(res, 400, "", "text/plain");
+        const asked = String(body.storyId ?? "");
+        if (!/^\d{1,15}$/.test(asked)) return send(res, 400, "", "text/plain");
+        const storyId = (await resolveStories(db, [asked])).get(asked);
         if (action === "follow") {
-          const ok = await followStory(db, sub, storyId);
+          const ok = await followStory(db, sub, storyId, asked);
           return send(res, ok ? 204 : 404, "", "text/plain");
         }
-        await unfollowStory(db, sub, storyId);
+        await unfollowStory(db, sub, storyId, asked);
         return send(res, 204, "", "text/plain");
       }
       const apnsMatch = p.match(/^\/api\/apns\/(follow|unfollow|unsubscribe|status|mode)$/);
@@ -583,27 +600,30 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         }
         if (action === "status") {
           if (!apnsDailyOn()) return send(res, 200, JSON.stringify({ stories: await followedApns(db, dev) }), JSON_TYPE, { "cache-control": "no-store" });
-          return send(res, 200, JSON.stringify({ ...(await apnsStatus(db, dev)), capabilities: { daily: true } }), JSON_TYPE, { "cache-control": "no-store" });
+          const status = await apnsStatus(db, dev);
+          return send(res, 200, JSON.stringify({ ...status, capabilities: { daily: true } }), JSON_TYPE, { "cache-control": "no-store" });
         }
         if (action === "mode") {
-          const storyId = String(body.storyId ?? "");
-          if (!/^\d{1,15}$/.test(storyId)) return send(res, 400, "", "text/plain");
+          const asked = String(body.storyId ?? "");
+          if (!/^\d{1,15}$/.test(asked)) return send(res, 400, "", "text/plain");
+          const storyId = (await resolveStories(db, [asked])).get(asked);
           const ok = await setApnsMode(db, dev, storyId, requestedMode);
           return send(res, ok ? 204 : 404, "", "text/plain");
         }
         if (action === "follow" && Array.isArray(body.storyIds)) {
           const ids = body.storyIds.map(String);
           if (!ids.length || ids.length > 100 || !ids.every((id) => /^\d{1,15}$/.test(id))) return send(res, 400, "", "text/plain");
-          await followApnsMany(db, dev, [...new Set(ids)], requestedMode);
+          await followApnsMany(db, dev, await resolveStories(db, ids), requestedMode);
           return send(res, 204, "", "text/plain");
         }
-        const storyId = String(body.storyId ?? "");
-        if (!/^\d{1,15}$/.test(storyId)) return send(res, 400, "", "text/plain");
+        const asked = String(body.storyId ?? "");
+        if (!/^\d{1,15}$/.test(asked)) return send(res, 400, "", "text/plain");
+        const storyId = (await resolveStories(db, [asked])).get(asked);
         if (action === "follow") {
-          const ok = await followApns(db, dev, storyId, requestedMode);
+          const ok = await followApns(db, dev, storyId, requestedMode, asked);
           return send(res, ok ? 204 : 404, "", "text/plain");
         }
-        await unfollowApns(db, dev, storyId);
+        await unfollowApns(db, dev, storyId, asked);
         return send(res, 204, "", "text/plain");
       }
       if (!isRead && !reportMatch && !pushMatch && !apnsMatch) return send(res, 405, "", "text/plain", { allow: "GET, HEAD" });
@@ -635,8 +655,15 @@ async function main() {
   let apnsDaily = false; // true once the daily-mode migration is applied
   let metricsOn = false; // true once db/schema_metrics.sql is applied
   let llmCall = null; // set once db/schema_llm.sql is applied and ANTHROPIC_API_KEY exists
+  // Claude judges every story once story_verdicts exists; the feed follows those verdicts
+  // only with FEED_JUDGE=on, so they can be compared with the rules before they decide.
+  let judging = false;
+  // Claude checks whether a story is one already running once story_links exists; the
+  // stories are joined only with STORY_MERGE=on, so the decisions can be checked first.
+  let linking = false;
+  const feedJudged = () => judging && process.env.FEED_JUDGE === "on";
   const server = http.createServer(
-    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), apns: () => Boolean(apnsSend), apnsDaily: () => Boolean(apnsDaily), metrics: () => metricsOn, llm: () => Boolean(llmCall), metricsKey: process.env.METRICS_KEY || "", editorialKey: process.env.EDITORIAL_KEY || "", baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
+    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), apns: () => Boolean(apnsSend), apnsDaily: () => Boolean(apnsDaily), metrics: () => metricsOn, llm: () => Boolean(llmCall), judge: feedJudged, metricsKey: process.env.METRICS_KEY || "", editorialKey: process.env.EDITORIAL_KEY || "", baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
   );
   server.listen(port, () => console.log(`listening on ${port}`));
   if (!pool) {
@@ -658,7 +685,7 @@ async function main() {
     let featuredIds = [];
     if (llmCall) {
       try {
-        featuredIds = (await movingNow(pool, new Date())).map((s) => s.id);
+        featuredIds = (await movingNow(pool, new Date(), undefined, feedJudged() ? { verdicts: verdictsFor } : {})).map((s) => s.id);
       } catch (err) {
         console.error(JSON.stringify({ level: "error", event: "llm-featured", message: err.message }));
       }
@@ -693,6 +720,22 @@ async function main() {
         if (r.ranked || r.failed) console.log(JSON.stringify({ level: "info", event: "llm-rank", ...r }));
       } catch (err) {
         console.error(JSON.stringify({ level: "error", event: "llm-rank", message: err.message }));
+      }
+    }
+    if (llmCall && linking) {
+      try {
+        const r = await linkDue(pool, { call: llmCall, limit: 30, merge: process.env.STORY_MERGE === "on" });
+        if (r.checked || r.failed) console.log(JSON.stringify({ level: "info", event: "link", ...r }));
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event: "link", message: err.message }));
+      }
+    }
+    if (llmCall && judging) {
+      try {
+        const r = await judgeDue(pool, { call: llmCall, limit: 30 });
+        if (r.judged || r.failed) console.log(JSON.stringify({ level: "info", event: "judge", ...r }));
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event: "judge", message: err.message }));
       }
     }
   };
@@ -804,6 +847,14 @@ async function main() {
           if (caller && ok) {
             llmCall = caller;
             console.log("llm tables ready: «الجديد» lines and sections enabled");
+            linksReady(pool).then((ready) => {
+              linking = ready;
+              if (ready) console.log(`story links ready: Claude joins split stories (${process.env.STORY_MERGE === "on" ? "merging" : "shadow, STORY_MERGE is not on"})`);
+            }).catch(() => {});
+            return verdictsReady(pool).then((ready) => {
+              judging = ready;
+              if (ready) console.log(`story verdicts ready: Claude judges the feed (${feedJudged() ? "deciding" : "shadow, FEED_JUDGE is not on"})`);
+            });
           }
         })
         .catch((err) => console.error(JSON.stringify({ level: "error", event: "llm-check", message: err.message })));

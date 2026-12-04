@@ -86,6 +86,7 @@ function fakePool({ devs = [], earlier = [], stories = [], briefCandidates = [],
       if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return inserts.push([sql]), { rows: [] };
       if (sql.includes("information_schema.columns")) return { rows: [{ ok: hasChangeKind }] };
       if (sql.includes("to_regclass('public.story_briefs')")) return { rows: [{ ok: hasBriefs }] };
+      if (sql.includes("to_regclass('public.story_verdicts')")) return { rows: [{ verdicts: true, push: true, apns: true }] };
       if (sql.includes("INSERT INTO article_lines")) return inserts.push(["line", ...args]), { rows: [] };
       if (sql.includes("INSERT INTO story_sections")) return inserts.push(["section", ...args]), { rows: [] };
       if (sql.includes("INSERT INTO story_briefs")) return inserts.push(["brief", ...args]), { rows: [] };
@@ -298,4 +299,44 @@ test("llm: rankDue stores a priority for a story the gate already accepted, and 
   const missing = { query: async (sql) => ({ rows: [{ ok: sql.includes("story_priorities") ? false : true }] }) };
   assert.deepEqual(await rankDue(missing, { call, now, candidates: [lead] }), { ranked: 0, failed: 0 });
   assert.equal((await prioritiesFor(missing, [7])).size, 0);
+});
+
+test("llm: the judge stores one verdict per story, renews it, and skips unusable answers", async () => {
+  const { judgeDue, verdictPrompt, JUDGE_SYSTEM } = await import("../lib/llm.js");
+  const inserts = [];
+  const pool = {
+    query: async (sql, args) => {
+      if (sql.includes("LEFT JOIN story_verdicts")) return { rows: [
+        { id: 7, title: "القوات اليمنية تنفذ 792 عملية", latest_id: 70, outlets: 2 },
+        { id: 8, title: "الاتحاد يتعادل مع الخليج", latest_id: 80, outlets: 2 },
+        { id: 9, title: "x", latest_id: 90, outlets: 1 },
+      ] };
+      if (sql.includes("LIMIT 6")) return { rows: [{ title: "أول", summary: "", source: "سبق" }, { title: "ثان", summary: "مقتطف", source: "عاجل" }] };
+      if (sql.includes("INSERT INTO story_verdicts")) return inserts.push(args), { rows: [] };
+      throw new Error(`unexpected query: ${sql.slice(0, 60)}`);
+    },
+  };
+  const reqs = [];
+  const answers = [{ tier: "lead", reason: "عملية عسكرية بأرقام" }, { tier: "omit", reason: "نتيجة مباراة" }, { tier: "maybe", reason: "" }];
+  const r = await judgeDue(pool, { call: async (req) => (reqs.push(req), answers.shift()) });
+  assert.deepEqual(r, { judged: 2, failed: 1 });
+  assert.deepEqual(inserts, [
+    [7, 70, "lead", "عملية عسكرية بأرقام", "claude-opus-5-5"],
+    [8, 80, "omit", "نتيجة مباراة", "claude-opus-5-5"],
+  ]);
+  assert.equal(reqs[0].system, JUDGE_SYSTEM);
+  assert.ok(reqs[0].prompt.includes("عدد المصادر التي غطتها: 2"));
+  assert.ok(reqs[0].prompt.indexOf("أول") < reqs[0].prompt.indexOf("ثان"));
+  assert.ok(verdictPrompt({ title: "t", outlets: 1, reports: [{ source: "s", title: "h", summary: "" }] }).includes("(s) h"));
+});
+
+test("llm: lineScope covers shared, judged and followed stories, and never sorts by a bare constant", async () => {
+  const { lineScope } = await import("../lib/llm.js");
+  const scopeFor = (has) => lineScope({ query: async () => ({ rows: [has] }) });
+  const all = await scopeFor({ verdicts: true, push: true, apns: true });
+  assert.match(all.where("a.story_id"), /story_verdicts[\s\S]*push_follows[\s\S]*apns_follows/);
+  assert.match(all.followedFirst("a.story_id"), /^\(EXISTS[\s\S]*\) DESC, $/);
+  const bare = await scopeFor({ verdicts: false, push: false, apns: false });
+  assert.equal(bare.followedFirst("a.story_id"), "");
+  assert.doesNotMatch(bare.where("a.story_id"), /story_verdicts|push_follows|apns_follows/);
 });

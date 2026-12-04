@@ -61,6 +61,18 @@ test("push: alert wording for one and several developments", () => {
   assert.ok(composeAlert({ id: 1, title: "x".repeat(300) }, [{ title: "y", source_name: "z" }]).title.length < 110);
 });
 
+test("push: the alert says what changed, not the publisher's headline, once Claude wrote it", () => {
+  const story = { id: 7, title: "تشكيل الحكومة الإسرائيلية" };
+  const withLine = composeAlert(story, [{ title: "عنوان تقرير بي بي سي كما نشرته", line: "آيزنكوت يأمل إعلان ائتلافه الأسبوع المقبل", source_name: "بي بي سي عربي" }]);
+  assert.equal(withLine.body, "آيزنكوت يأمل إعلان ائتلافه الأسبوع المقبل / بي بي سي عربي");
+  const latestLine = composeAlert(story, [
+    { title: "أ", line: "سطر قديم", source_name: "عكاظ" },
+    { title: "عنوان الناشر", line: "ما استجد", source_name: "سبق" },
+  ]);
+  assert.equal(latestLine.body, "آخرها: ما استجد / سبق، ومصدر آخر");
+  assert.ok(composeAlert(story, [{ title: "t", line: "س ".repeat(200), source_name: "z" }]).body.length < 185);
+});
+
 const url = process.env.TEST_DATABASE_URL;
 
 test("push: follow, send, throttle, quiet hours, 410 and expiry", { skip: !url && "TEST_DATABASE_URL not set" }, async () => {

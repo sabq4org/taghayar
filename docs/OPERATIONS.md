@@ -18,6 +18,8 @@
 | `COLLECT_EVERY_MINUTES` | 5 | فترة الجمع، و0 يوقفه |
 | `POS_EVERY_HOURS` | 6 | فترة «نبض الإنفاق»، و0 يوقفه |
 | `ANTHROPIC_API_KEY` | — | يشغّل سطر «الجديد» والأقسام وحكم «لا جديد» |
+| `STORY_MERGE` | — | `on` تجعل القصص التي يراها Claude قصة واحدة تُدمج. دونها تُسجَّل القرارات فقط |
+| `FEED_JUDGE` | — | `on` تجعل الواجهة تتبع حكم Claude على القصص. دونها يُخزَّن الحكم للمقارنة فقط |
 | `VAPID_PUBLIC_KEY`، `VAPID_PRIVATE_KEY`، `VAPID_SUBJECT` | — | تنبيهات الويب. تغيير المفتاحين يبطل كل الاشتراكات |
 | `APNS_KEY_ID`، `APNS_TEAM_ID`، `APNS_BUNDLE_ID`، `APNS_KEY` أو `APNS_KEY_FILE` | — | تنبيهات الآيفون. `APNS_KEY` نص ملف `.p8` |
 | `METRICS_KEY` | فارغ | يفتح `/internal/metrics`. فارغًا تبقى اللوحة مغلقة |

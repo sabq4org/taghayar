@@ -98,7 +98,7 @@ struct NowView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("آخر التطورات").font(.plex(22, bold: true, relativeTo: .title3)).foregroundStyle(Theme.ink)
                 Spacer()
-                Text(feed.selectionVersion == 1 ? "الأهم أولًا" : "الأحدث والأنشط أولًا")
+                Text("الأحدث تطورًا أولًا")
                     .font(.plex(12.5, relativeTo: .caption)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.trailing)
             }
