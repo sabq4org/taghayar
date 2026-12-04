@@ -23,6 +23,8 @@ final class AppModel {
     /// What the pill brought in: shown first, marked «جديدة» / «تحديث», until the reader pulls.
     var freshIDs: Set<String> = []
     var updatedIDs: Set<String> = []
+    /// Stories opened in this session, so reopening one shows it at once while it refreshes.
+    var storyCache: [String: StoryDetail] = [:]
 
     // Follows («أتابعها»), newest follow first, with their latest developments
     private(set) var follows: [String] = SharedStore.follows
