@@ -13,18 +13,11 @@ struct NowView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    BrandBar().id(Self.top)
-                    Text("الأخبار التي تتحرك الآن")
-                        .font(.plex(30, bold: true, relativeTo: .largeTitle))
-                        .foregroundStyle(Theme.ink)
-                        .accessibilityAddTraits(.isHeader)
-                    if let feed = model.feed {
-                        Text("نجمع نسخ الخبر الواحد من \(Words.outlets(feed.outlets))، ونعرض لك ما استجدّ فقط.")
-                            .font(.plex(15.5, relativeTo: .body)).foregroundStyle(Theme.muted)
-                            .padding(.top, 6)
-                    }
-                    UpdatedLine().padding(.top, 8)
-                    SinceCard().padding(.top, 18)
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        BrandBar()
+                        UpdatedLine()
+                    }.id(Self.top)
+                    SinceCard().padding(.top, 14)
                     content.padding(.top, 22)
                 }
                 .padding(.horizontal, 18)
@@ -52,7 +45,7 @@ struct NowView: View {
                             .font(.plex(14.5, bold: true, relativeTo: .subheadline))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 16).padding(.vertical, 9)
-                            .background(Theme.green, in: Capsule())
+                            .background(Theme.brand, in: Capsule())
                             .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
                     }
                     .buttonStyle(.plain)
@@ -67,7 +60,7 @@ struct NowView: View {
             }
             .navigationTitle("يتحرك الآن")
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: String.self) { StoryView(id: $0) }
+            .navigationDestination(for: String.self) { StoryView(id: $0, handlesAlertOpen: true) }
         }
     }
 
@@ -92,9 +85,9 @@ struct NowView: View {
     @ViewBuilder private var content: some View {
         if let feed = model.feed {
             HStack(alignment: .firstTextBaseline) {
-                Text("يتحرك الآن").font(.plex(20, bold: true, relativeTo: .title3)).foregroundStyle(Theme.ink)
+                Text("آخر التطورات").font(.plex(22, bold: true, relativeTo: .title3)).foregroundStyle(Theme.ink)
                 Spacer()
-                Text("الأحدث والأنشط أولًا")
+                Text(feed.selectionVersion == 1 ? "الأهم أولًا" : "الأحدث والأنشط أولًا")
                     .font(.plex(12.5, relativeTo: .caption)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.trailing)
             }
@@ -103,7 +96,9 @@ struct NowView: View {
             if feed.stories.isEmpty {
                 CardBox {
                     Text("لا قصص بعد").font(.plex(18, bold: true))
-                    Text("لم تصل أخبار من مصدرين أو أكثر عن حدث واحد خلال آخر يوم. نجمع الأخبار كل خمس دقائق.")
+                    Text(feed.selectionVersion == 1
+                         ? "لا قصص جديدة الآن. نتحقق من الأخبار كل خمس دقائق."
+                         : "لم تصل أخبار من مصدرين أو أكثر عن حدث واحد خلال آخر يوم. نجمع الأخبار كل خمس دقائق.")
                         .font(.plex(14.5)).foregroundStyle(Theme.muted).padding(.top, 4)
                 }
             } else {
@@ -127,33 +122,42 @@ struct NowView: View {
     }
 }
 
-/// One story as the site's row: pulse, title, what is new and who said it, then the follow button.
+/// A story card separates recent activity from the total number of subsequent developments.
 struct StoryCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let story: NowStory
 
     var body: some View {
-        let moving = story.recentDevs > 0
         let tag: String? = model.freshIDs.contains(story.id) ? "جديدة"
             : model.updatedIDs.contains(story.id) ? "تحديث" : nil
-        let fresh = tag != nil
+        let header = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
         CardBox {
-            HStack(alignment: .center, spacing: 8) {
-                Text(verbatim: "\(story.recentDevs)")
-                    .font(.plex(22, bold: true, relativeTo: .title3))
-                    .foregroundStyle(moving ? Theme.green : Theme.muted)
-                Text(pulseLabel).font(.plex(13.5, relativeTo: .footnote)).foregroundStyle(Theme.muted)
+            header {
                 if let tag {
                     Text(tag)
                         .font(.plex(12.5, bold: true, relativeTo: .caption))
                         .foregroundStyle(Theme.dark)
                         .padding(.horizontal, 7).padding(.vertical, 1)
-                        .background(Theme.mint, in: RoundedRectangle(cornerRadius: 6))
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 6))
                 }
-                Spacer()
-                if moving { PulseBars(hourly: story.hourly, showsLabel: false) }
+                Text(activityText)
+                    .font(.plex(13.5, relativeTo: .footnote))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if developmentCount > 0 {
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 2) }
+                    Text(verbatim: "الإجمالي \(developmentCount)")
+                        .font(.plex(13, relativeTo: .footnote))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.brand)
+                        .accessibilityLabel("إجمالي تطورات القصة")
+                        .accessibilityValue(Words.devs(developmentCount))
+                }
             }
-            .padding(.bottom, 8)
+            .padding(.bottom, 4)
 
             NavigationLink(value: story.id) {
                 Text(story.title)
@@ -167,29 +171,41 @@ struct StoryCard: View {
 
             delta.padding(.bottom, 12)
 
-            Text(meta).font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
-                .padding(.bottom, 14)
+            if !meta.isEmpty {
+                Text(meta).font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
+                    .padding(.bottom, 14)
+            }
 
             FollowChip(id: story.id, newest: story.devsFetchedAt ?? story.latest.fetchedAt)
-        }
-        .overlay {
-            if fresh { RoundedRectangle(cornerRadius: 18).stroke(Theme.green, lineWidth: 2) }
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
     }
 
-    private var pulseLabel: String {
-        switch story.recentDevs {
-        case 1: "تطور في آخر ساعتين"
-        case 2: "تطوران في آخر ساعتين"
-        default: "تطورات في آخر ساعتين"
-        }
+    private var activityText: String {
+        guard developmentCount > 0 else { return "بداية القصة" }
+        let count = recentDevelopmentCount
+        return count > 0 ? "\(Words.devs(count)) في آخر ساعتين" : "لا جديد في آخر ساعتين"
+    }
+
+    /// The API's development count includes the opening item. Keep the
+    /// opening visible, but reserve «تطور» for follow-up developments.
+    private var developmentCount: Int { max(0, story.developments - 1) }
+
+    /// `recentDevs` is a server-side two-hour count that may include the
+    /// opening. We can identify that item from existing timestamps: for a
+    /// one-item story use its fetched time; for older payloads use createdAt.
+    private var recentDevelopmentCount: Int {
+        let openingDate = story.developments <= 1 ? story.latest.fetchedAt : (story.createdAt ?? story.latest.fetchedAt)
+        let openingIsRecent = openingDate > Date().addingTimeInterval(-2 * 60 * 60)
+        return min(developmentCount, max(0, story.recentDevs - (openingIsRecent ? 1 : 0)))
     }
 
     @ViewBuilder private var delta: some View {
         let by = "في \(story.latest.source) / \(Words.ago(story.latest.at))"
-        if story.recentDevs > 0 {
+        if developmentCount == 0 {
+            DeltaBox(label: "بداية القصة:", text: story.latest.line ?? story.latest.title, by: by)
+        } else if recentDevelopmentCount > 0 {
             DeltaBox(label: "الجديد:", text: story.latest.line ?? story.latest.title, by: by)
         } else if let n = story.repeatsSince, n > 0 {
             let since = Words.ago(story.lastDevelopmentAt).replacingOccurrences(of: "قبل ", with: "")
@@ -202,9 +218,11 @@ struct StoryCard: View {
     }
 
     private var meta: String {
-        var parts = [Words.outlets(story.outlets)]
+        var parts: [String] = []
+        if let outlets = story.contributingOutlets {
+            parts.append(Words.outlets(outlets))
+        }
         if let c = story.createdAt { parts.append("بدأت \(Words.ago(c))") }
-        parts.append(Words.devs(story.developments))
         return parts.joined(separator: " / ")
     }
 }
@@ -213,59 +231,111 @@ struct StoryCard: View {
 struct SinceCard: View {
     @Environment(AppModel.self) private var model
 
-    var body: some View {
-        let ids = model.unreadStories
-        if !ids.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("منذ قراءتك").font(.plex(17, bold: true))
-                    Spacer()
-                    if let prev = SharedStore.previousOpen {
-                        Text("فتحت التطبيق \(Words.ago(prev))").font(.plex(12.5, relativeTo: .caption)).foregroundStyle(Theme.onGreenMuted)
-                    }
-                }
-                .padding(.bottom, 4)
-                ForEach(Array(ids.enumerated()), id: \.element) { i, id in
-                    if i > 0 { Rectangle().fill(.white.opacity(0.14)).frame(height: 1) }
-                    row(id)
-                }
+    private struct Entry: Identifiable {
+        let id: String
+        let title: String
+        let development: FollowedRow.Item
+    }
+
+    private var entries: [Entry] {
+        model.follows.compactMap { id -> Entry? in
+            guard let story = model.followedRows[id],
+                  let newest = model.unread(id).max(by: { $0.fetchedAt < $1.fetchedAt }) else { return nil }
+            return Entry(id: id, title: story.title, development: newest)
+        }.sorted {
+            if $0.development.fetchedAt != $1.development.fetchedAt {
+                return $0.development.fetchedAt > $1.development.fetchedAt
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
-            .background(Theme.green, in: RoundedRectangle(cornerRadius: 18))
+            return $0.id < $1.id
         }
     }
 
-    private func row(_ id: String) -> some View {
-        let new = model.unread(id)
-        let title = model.followedRows[id]?.title ?? ""
-        let newest = new.first
-        let source = model.feed?.stories.first { $0.id == id && $0.latest.id == newest?.id }?.latest.source
-        return Button {
-            model.open(storyId: id)
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Text(verbatim: "+\(new.count)")
-                    .environment(\.layoutDirection, .leftToRight)
-                    .font(.plex(12.5, bold: true, relativeTo: .caption))
-                    .foregroundStyle(Theme.dark)
-                    .padding(.horizontal, 7).padding(.vertical, 1)
-                    .background(Theme.mint, in: RoundedRectangle(cornerRadius: 6))
-                    .padding(.top, 2)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.plex(14.5, relativeTo: .subheadline)).lineLimit(2).multilineTextAlignment(.leading)
-                    if let newest {
-                        Text(source.map { "آخرها في \($0) / \(Words.ago(newest.at))" } ?? "آخرها \(Words.ago(newest.at))")
-                            .font(.plex(12, relativeTo: .caption)).foregroundStyle(Theme.onGreenMuted)
+    var body: some View {
+        let rows = entries
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline) { heading; Spacer(); visit }
+                    VStack(alignment: .leading, spacing: 2) { heading; visit }
+                }
+                .padding(.bottom, 6)
+                ForEach(rows.prefix(3)) { row in
+                    Divider().overlay(Theme.onBrandMuted.opacity(0.35))
+                    CatchUpRow(storyID: row.id, title: row.title, development: row.development)
+                }
+                if rows.count > 3 {
+                    Divider().overlay(Theme.onBrandMuted.opacity(0.35))
+                    Button("عرض كل المتابعات") {
+                        model.followingPath = []
+                        model.tab = .following
                     }
+                    .font(.plex(14, bold: true)).padding(.vertical, 12)
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
+            .background(Theme.brand, in: RoundedRectangle(cornerRadius: 18))
+        }
+    }
+
+    private var heading: some View {
+        Text("منذ قراءتك").font(.plex(17, bold: true))
+            .foregroundStyle(Theme.onBrandHeading).accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var visit: some View {
+        if let prev = model.previousOpen {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                Text("فتحك السابق \(Words.ago(prev, now: context.date))")
+                    .font(.plex(12.5, relativeTo: .caption)).foregroundStyle(Theme.onBrandMuted)
+            }
+        }
+    }
+}
+
+private struct CatchUpRow: View {
+    @Environment(AppModel.self) private var model
+    let storyID: String
+    let title: String
+    let development: FollowedRow.Item
+    @State private var detail: Development?
+
+    var body: some View {
+        let latest = model.feed?.stories.first { $0.id == storyID && $0.latest.id == development.id }?.latest
+        let matching = detail?.id == development.id ? detail : nil
+        let source = development.source ?? latest?.source ?? matching?.source
+        let line = development.line ?? latest?.line ?? matching?.line ?? development.title
+        Button {
+            model.open(storyId: storyID, developmentId: development.id)
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    if title != line {
+                        Text(title).font(.plex(12, relativeTo: .caption)).foregroundStyle(Theme.onBrandMuted)
+                    }
+                    Text(line).font(.plex(15, bold: true, relativeTo: .body))
+                    Text([source, Words.ago(development.at)].compactMap { $0 }.joined(separator: " · "))
+                        .font(.plex(12, relativeTo: .caption)).foregroundStyle(Theme.onBrandMuted)
                 }
                 Spacer(minLength: 0)
+                Image(systemName: "chevron.forward").font(.caption).accessibilityHidden(true)
             }
-            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 10)
+            .multilineTextAlignment(.leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(title)، \(Words.devs(new.count)) منذ قراءتك")
+        .accessibilityHint("يفتح هذا التطور في تسلسل القصة")
+        .task(id: development.id) {
+            // Older servers omit the publisher on the compact follows response.
+            guard development.source == nil, latest == nil else { return }
+            if let cached = model.storyCache[storyID]?.developments.first(where: { $0.id == development.id }) {
+                detail = cached
+            } else if let story = try? await API.story(storyID), !Task.isCancelled {
+                detail = story.developments.first { $0.id == development.id }
+            }
+        }
     }
 }
 
@@ -288,7 +358,7 @@ private struct UpdatedLine: View {
                 .foregroundStyle(model.feedStale ? Theme.ink : Theme.muted)
                 .padding(.horizontal, model.feedStale ? 10 : 0)
                 .padding(.vertical, model.feedStale ? 6 : 0)
-                .background(model.feedStale ? Theme.mint.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .background(model.feedStale ? Theme.accent.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityElement(children: .combine)
             }
         }

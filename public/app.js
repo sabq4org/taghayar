@@ -153,6 +153,28 @@
   });
 
   document.addEventListener("click", async (event) => {
+    const share = event.target.closest("[data-share-dev]");
+    if (share && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      if (!navigator.share && !navigator.clipboard) return;
+      event.preventDefault();
+      const text = share.dataset.shareText;
+      const url = share.href;
+      const status = share.parentElement.querySelector("[data-share-status]");
+      status.textContent = "";
+      try {
+        if (navigator.share) await navigator.share({ text, url });
+        else {
+          await navigator.clipboard.writeText(`${text}\n${url}`);
+          status.textContent = "نُسخ رابط التطور";
+        }
+      } catch (error) {
+        if (error.name !== "AbortError") {
+          location.hash = share.hash;
+          status.textContent = "يمكنك نسخ رابط التطور من شريط العنوان";
+        }
+      }
+      return;
+    }
     const btn = event.target.closest("[data-follow]");
     if (btn) {
       const id = btn.dataset.follow;
@@ -230,18 +252,31 @@
     const report = event.target.closest("[data-report]");
     if (report) {
       report.disabled = true;
+      const box = report.parentElement;
+      const error = box.querySelector("[data-report-error]");
+      error.hidden = true;
       try {
-        await fetch(`/api/stories/${encodeURIComponent(report.dataset.report)}/report`, { method: "POST" });
-      } catch {}
-      report.hidden = true;
-      document.querySelector("[data-report-done]")?.removeAttribute("hidden");
+        const articleId = report.dataset.article;
+        const options = { method: "POST" };
+        if (articleId) {
+          options.headers = { "content-type": "application/json" };
+          options.body = JSON.stringify({ articleId });
+        }
+        const res = await fetch(`/api/stories/${encodeURIComponent(report.dataset.report)}/report`, options);
+        if (!res.ok) throw new Error(`report ${res.status}`);
+        report.hidden = true;
+        box.querySelector("[data-report-done]").hidden = false;
+      } catch {
+        report.disabled = false;
+        error.hidden = false;
+      }
     }
   });
 
   // Story page: mark developments newer than the last visit, then remember this visit.
   if (head && head.dataset.story in follows) {
     const seen = follows[head.dataset.story];
-    document.querySelectorAll("[data-dev-at]").forEach((el) => {
+    document.querySelectorAll("[data-dev-at]:not([data-opening])").forEach((el) => {
       if (Number(el.dataset.devAt) > seen) {
         el.classList.add("new");
         el.querySelector(".tag")?.removeAttribute("hidden");
@@ -324,18 +359,24 @@
       if (res.ok) stories = await res.json();
     } catch {}
     const withNew = stories
-      .map((s) => ({ ...s, fresh: s.developments.filter((d) => Date.parse(d.fetchedAt) > (follows[s.id] ?? 0)) }))
+      .map((s) => ({ ...s, fresh: s.developments.filter((d) => !d.isOpening && Date.parse(d.fetchedAt) > (follows[s.id] ?? 0)) }))
       .sort((a, b) => b.fresh.length - a.fresh.length);
     const changed = withNew.filter((s) => s.fresh.length);
+    for (const s of changed) s.fresh.sort((a, b) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt));
+    changed.sort((a, b) => Date.parse(b.fresh[0].fetchedAt) - Date.parse(a.fresh[0].fetchedAt));
     if (countEl) {
       countEl.hidden = !changed.length;
       countEl.textContent = nf.format(changed.length);
     }
-    const item = (s) =>
-      `<li><a href="/story/${esc(s.id)}"><span class="n">${esc(nf.format(s.fresh.length))} جديد</span><span class="t">${esc(s.title)}</span><span class="d">${esc(s.fresh[0].title)}</span></a></li>`;
+    const item = (s) => {
+      const d = s.fresh[0];
+      const line = d.line || d.title;
+      return `<li><a href="/story/${esc(s.id)}#dev-${esc(d.id)}"><span class="t">${esc(line)}</span><span class="d">${esc([s.title !== line && s.title, d.source].filter(Boolean).join(" · "))}</span></a></li>`;
+    };
     if (since) {
       since.hidden = !changed.length;
-      since.querySelector("[data-since-list]").innerHTML = changed.slice(0, 5).map(item).join("");
+      since.querySelector("[data-since-list]").innerHTML = changed.slice(0, 3).map(item).join("");
+      since.querySelector("[data-since-more]").hidden = changed.length <= 3;
     }
     if (list) {
       empty.hidden = withNew.length > 0;
@@ -343,7 +384,7 @@
         .map(
           (s) => `<article class="row${s.fresh.length ? "" : " quiet"}"><div class="pulse"><strong>${esc(nf.format(s.fresh.length))}</strong><span>جديد منذ زيارتك</span></div>
 <div><h3><a href="/story/${esc(s.id)}">${esc(s.title)}</a></h3>${
-            s.developments[0] ? `<div class="delta"><b>${s.fresh.length ? "الجديد:" : "آخر تطور:"}</b> ${esc(s.developments[0].title)}</div>` : ""
+            s.developments[0] ? `<div class="delta"><b>${s.fresh.length ? "الجديد:" : (s.developments.some((d) => !d.isOpening) ? "آخر تطور:" : "بداية القصة:")}</b> ${esc((s.fresh[0] || s.developments.find((d) => !d.isOpening) || s.developments[0]).title)}</div>` : ""
           }</div>
 <div class="row-side"><button class="btn followed follow" type="button" data-follow="${esc(s.id)}" data-latest="${esc(Math.max(0, ...s.developments.map((d) => Date.parse(d.fetchedAt))))}" aria-pressed="true">تتابعها</button>${
             sub ? `<label class="alert-check"><input type="checkbox" data-alert-check="${esc(s.id)}"${alertIds.has(String(s.id)) ? " checked" : ""}> نبّهني</label>` : ""

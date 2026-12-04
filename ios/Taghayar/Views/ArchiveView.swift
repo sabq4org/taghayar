@@ -24,7 +24,7 @@ struct ArchiveView: View {
                         .font(.plex(15.5)).foregroundStyle(Theme.muted)
                         .padding(.top, 6).padding(.bottom, 20)
 
-                    ForEach(stories) { s in
+                    ForEach(stories.filter { $0.developments > 1 && ($0.contributingOutlets ?? 2) >= 2 }) { s in
                         ArchiveCard(story: s).padding(.bottom, 14)
                     }
                     if failed && stories.isEmpty {
@@ -94,10 +94,15 @@ private struct ArchiveCard: View {
         NavigationLink(value: story.id) {
             CardBox {
                 HStack(spacing: 8) {
-                    Text(verbatim: "\(story.developments)")
-                        .font(.plex(22, bold: true, relativeTo: .title3)).foregroundStyle(Theme.muted)
-                    Text(story.developments == 1 ? "تطور" : story.developments == 2 ? "تطوران" : "تطورات")
-                        .font(.plex(13.5, relativeTo: .footnote)).foregroundStyle(Theme.muted)
+                    if developmentCount == 0 {
+                        Text("بداية القصة")
+                            .font(.plex(15, bold: true, relativeTo: .subheadline)).foregroundStyle(Theme.muted)
+                    } else {
+                        Text(verbatim: "\(developmentCount)")
+                            .font(.plex(22, bold: true, relativeTo: .title3)).foregroundStyle(Theme.muted)
+                        Text(developmentCount == 1 ? "تطور" : developmentCount == 2 ? "تطوران" : "تطورات")
+                            .font(.plex(13.5, relativeTo: .footnote)).foregroundStyle(Theme.muted)
+                    }
                 }
                 .padding(.bottom, 8)
                 Text(story.title)
@@ -105,10 +110,10 @@ private struct ArchiveCard: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 12)
-                DeltaBox(label: "آخر تطور:", text: story.latest.title,
+                DeltaBox(label: developmentCount == 0 ? "بداية القصة:" : "آخر تطور:", text: story.latest.title,
                          by: "في \(story.latest.source) / \(Words.clock(story.latest.at))")
                     .padding(.bottom, 12)
-                Text("\(Words.outlets(story.outlets)) / بدأت \(Words.ago(story.createdAt)) / \(Words.devs(story.developments))")
+                Text(meta)
                     .font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
                     .padding(.bottom, 14)
                 Text("اقرأ القصة")
@@ -118,5 +123,16 @@ private struct ArchiveCard: View {
             }
         }
         .buttonStyle(.plain)
+    }
+
+    private var developmentCount: Int { max(0, story.developments - 1) }
+
+    private var outletText: String {
+        story.contributingOutlets.map(Words.outlets) ?? ""
+    }
+
+    private var meta: String {
+        ([outletText].filter { !$0.isEmpty } + ["بدأت \(Words.ago(story.createdAt))"] +
+            (developmentCount > 0 ? [Words.devs(developmentCount)] : [])).joined(separator: " / ")
     }
 }

@@ -6,6 +6,8 @@ struct TaghayarApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
 
+    @State private var needsVisitStart = true
+
     init() { Plex.register() }
 
     var body: some Scene {
@@ -13,16 +15,24 @@ struct TaghayarApp: App {
             RootView()
                 .environment(delegate.model)
                 .arabic()
-                .tint(Theme.green)
+                .tint(Theme.brand)
                 .onChange(of: phase, initial: true) { _, p in
+                    if p == .background {
+                        needsVisitStart = true
+                        return
+                    }
                     guard p == .active else { return }
-                    SharedStore.noteOpen()
+                    if needsVisitStart {
+                        delegate.model.previousOpen = SharedStore.noteOpen()
+                        needsVisitStart = false
+                    }
                     delegate.model.reloadFromStore()
                     Task {
                         await delegate.model.refreshAlertStatus()
                         async let a: () = delegate.model.loadFeed(quietly: true)
                         async let b: () = delegate.model.loadFollowed()
-                        _ = await (a, b)
+                        async let c: () = delegate.model.syncAlerts()
+                        _ = await (a, b, c)
                     }
                 }
         }
@@ -74,19 +84,28 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if AlertAction.isDigest(response.notification) {
+            if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+                API.count("alert_opened")
+                model.openFollowingFromAlert()
+            }
+            return
+        }
         guard let payload = AlertPayload(userInfo: response.notification.request.content.userInfo) else { return }
         switch response.actionIdentifier {
         case AlertAction.read:
-            API.count("dev_read")
-            if let upTo = payload.newestFetch { model.markRead(payload.storyId, upTo: upTo) }
+            if let upTo = payload.newestFetch {
+                model.markRead(payload.storyId, upTo: upTo)
+                await API.sendCount("dev_read_alert")
+            }
         case AlertAction.stop:
-            await model.unfollowNow(payload.storyId)
+            await model.setStoryAlertsNow(payload.storyId, enabled: false)
         case UNNotificationDismissActionIdentifier:
             break
         default: // tap, or «افتح عند ما استجد»
             API.count("alert_opened")
             model.reloadFromStore()
-            model.open(storyId: payload.storyId)
+            model.open(storyId: payload.storyId, fromAlert: true)
         }
     }
 }

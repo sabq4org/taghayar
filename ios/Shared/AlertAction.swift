@@ -3,6 +3,7 @@ import UserNotifications
 /// The follow alert's category and its three actions (the server sets `category`).
 enum AlertAction {
     static let category = "STORY_UPDATE"
+    static let digestCategory = "DAILY_DIGEST"
     static let read = "READ"
     static let open = "OPEN"
     static let stop = "STOP"
@@ -16,7 +17,12 @@ enum AlertAction {
                                         icon: UNNotificationActionIcon(systemImageName: "bell.slash"))
         let cat = UNNotificationCategory(identifier: category, actions: [read, open, stop], intentIdentifiers: [],
                                          options: [])
-        UNUserNotificationCenter.current().setNotificationCategories([cat])
+        let digest = UNNotificationCategory(identifier: digestCategory, actions: [], intentIdentifiers: [], options: [])
+        UNUserNotificationCenter.current().setNotificationCategories([cat, digest])
+    }
+
+    static func isDigest(_ notification: UNNotification) -> Bool {
+        notification.request.content.categoryIdentifier == digestCategory
     }
 
     /// Removes every delivered alert of one story (they share thread-id `story-<id>`).

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The news engine's JSON (server.js). Debug builds talk to the local engine, release to taghayar.com.
+/// The news engine's JSON (server.js). Simulator Debug uses the local engine. Physical devices and Release use taghayar.com.
 struct API {
     static let base: URL = {
         let s = Bundle.main.object(forInfoDictionaryKey: "TaghayarBaseURL") as? String ?? ""
@@ -8,6 +8,18 @@ struct API {
     }()
 
     enum Failure: Error { case status(Int) }
+
+    enum AlertMode: String, CaseIterable, Codable, Sendable {
+        case instant
+        case daily
+        case mute
+    }
+
+    struct AlertStatus: Sendable {
+        let stories: [String]
+        let modes: [String: AlertMode]
+        let dailySupported: Bool
+    }
 
     private static let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -41,8 +53,13 @@ struct API {
     }
     static func story(_ id: String) async throws -> StoryDetail { try await get("api/app/story/\(id)") }
     static func followed(_ ids: [String]) async throws -> [FollowedRow] {
-        guard !ids.isEmpty else { return [] }
-        return try await get("api/stories", query: [URLQueryItem(name: "ids", value: ids.joined(separator: ","))])
+        var rows: [FollowedRow] = []
+        for start in stride(from: 0, to: ids.count, by: 100) {
+            let chunk = ids[start..<min(start + 100, ids.count)]
+            let batch: [FollowedRow] = try await get("api/stories", query: [URLQueryItem(name: "ids", value: chunk.joined(separator: ","))])
+            rows.append(contentsOf: batch)
+        }
+        return rows
     }
 
     static func archive(page: Int) async throws -> ArchivePage {
@@ -50,9 +67,13 @@ struct API {
     }
 
     /// «أبلغ عن خبر في غير مكانه», the same endpoint the site uses. True when it was received.
-    static func report(storyId: String) async -> Bool {
+    static func report(storyId: String, articleId: String? = nil) async -> Bool {
         var req = URLRequest(url: base.appending(path: "api/stories/\(storyId)/report"))
         req.httpMethod = "POST"
+        if let articleId {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["articleId": articleId])
+        }
         guard let (_, response) = try? await session.data(for: req) else { return false }
         return (response as? HTTPURLResponse)?.statusCode == 204
     }
@@ -60,13 +81,17 @@ struct API {
     /// One trial counter (lib/metrics.js): the kind of event, never the reader or the story.
     /// Fire and forget; a lost count costs nothing.
     static func count(_ kind: String, outlet: String? = nil) {
+        Task { await sendCount(kind, outlet: outlet) }
+    }
+
+    static func sendCount(_ kind: String, outlet: String? = nil) async {
         var body: [String: String] = ["kind": kind, "platform": "ios"]
         if let outlet { body["outlet"] = outlet }
         var req = URLRequest(url: base.appending(path: "api/app/event"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        Task.detached { _ = try? await URLSession.shared.data(for: req) }
+        _ = try? await session.data(for: req)
     }
 
     static func storyPage(_ id: String) -> URL { base.appending(path: "story/\(id)") }
@@ -93,10 +118,11 @@ struct API {
     /// Follow alerts on this device. 404 means alerts are off on the server; the follow still
     /// works on the device. Returns whether the server took the request.
     @discardableResult
-    static func alerts(_ action: String, token: String, storyIds: [String]? = nil, storyId: String? = nil) async -> Data? {
+    static func alerts(_ action: String, token: String, storyIds: [String]? = nil, storyId: String? = nil, mode: AlertMode? = nil) async -> Data? {
         var body: [String: Any] = ["token": token, "sandbox": sandbox]
         if let storyIds { body["storyIds"] = storyIds }
         if let storyId { body["storyId"] = storyId }
+        if let mode { body["mode"] = mode.rawValue }
         var req = URLRequest(url: base.appending(path: "api/apns/\(action)"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -108,8 +134,19 @@ struct API {
 
     /// The stories the server alerts this device about, or nil when it can't say.
     static func alertedStories(token: String) async -> [String]? {
+        await alertStatus(token: token)?.stories
+    }
+
+    /// Legacy servers return only `stories`; daily mode is deliberately false
+    /// unless the server explicitly advertises the capability.
+    static func alertStatus(token: String) async -> AlertStatus? {
         guard let data = await alerts("status", token: token),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return obj["stories"] as? [String]
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let stories = obj["stories"] as? [String] else { return nil }
+        let rawModes = obj["modes"] as? [String: String] ?? [:]
+        let modes = Dictionary(uniqueKeysWithValues: stories.map { ($0, AlertMode(rawValue: rawModes[$0] ?? "instant") ?? .instant) })
+        let capabilities = obj["capabilities"] as? [String: Any]
+        let daily = capabilities?["daily"] as? Bool == true
+        return AlertStatus(stories: stories, modes: modes, dailySupported: daily)
     }
 }

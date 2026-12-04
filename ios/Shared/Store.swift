@@ -11,8 +11,9 @@ enum SharedStore {
         static let follows = "follows" // [String], newest follow first
         static let readUpTo = "readUpTo" // [storyId: seconds since 1970] of the newest development seen
         static let lastOpen = "lastOpen"
-        static let previousOpen = "previousOpen"
         static let askedForAlerts = "askedForAlerts"
+        static let alertPreferences = "alertPreferences" // [storyId: Bool], false means muted
+        static let alertModes = "alertModes" // [storyId: String], instant/daily/mute
     }
 
     static var follows: [String] {
@@ -45,20 +46,14 @@ enum SharedStore {
         all[storyId] = nil
         defaults.set(all, forKey: Key.readUpTo)
         follows.removeAll { $0 == storyId }
+        setAlertMode(storyId, mode: nil)
     }
 
-    /// The open before this one, for «منذ فتحك الأخير». Opens closer than ten minutes apart count as one.
-    static func noteOpen(now: Date = .now) {
+    /// Records this visit and returns the start of the preceding one, including across launches.
+    static func noteOpen(now: Date = .now) -> Date? {
         let last = defaults.double(forKey: Key.lastOpen)
-        if last == 0 || now.timeIntervalSince1970 - last > 600 {
-            if last > 0 { defaults.set(last, forKey: Key.previousOpen) }
-        }
         defaults.set(now.timeIntervalSince1970, forKey: Key.lastOpen)
-    }
-
-    static var previousOpen: Date? {
-        let t = defaults.double(forKey: Key.previousOpen)
-        return t > 0 ? Date(timeIntervalSince1970: t) : nil
+        return last > 0 ? Date(timeIntervalSince1970: last) : nil
     }
 
     /// Kept across launches: an alert action can start the app in the background, before
@@ -71,5 +66,33 @@ enum SharedStore {
     static var askedForAlerts: Bool {
         get { defaults.bool(forKey: Key.askedForAlerts) }
         set { defaults.set(newValue, forKey: Key.askedForAlerts) }
+    }
+
+    static func alertPreference(_ storyId: String) -> Bool? {
+        (defaults.dictionary(forKey: Key.alertPreferences) as? [String: Bool])?[storyId]
+    }
+
+    static func setAlertPreference(_ storyId: String, enabled: Bool?) {
+        var all = defaults.dictionary(forKey: Key.alertPreferences) as? [String: Bool] ?? [:]
+        if let enabled { all[storyId] = enabled } else { all[storyId] = nil }
+        defaults.set(all, forKey: Key.alertPreferences)
+    }
+
+    /// The mode is kept separately from the legacy boolean so an old install
+    /// remains instant while a newer server can persist daily per follow.
+    static func alertMode(_ storyId: String) -> String {
+        if let mode = (defaults.dictionary(forKey: Key.alertModes) as? [String: String])?[storyId] {
+            return mode
+        }
+        return alertPreference(storyId) == false ? "mute" : "instant"
+    }
+
+    static func setAlertMode(_ storyId: String, mode: String?) {
+        var all = defaults.dictionary(forKey: Key.alertModes) as? [String: String] ?? [:]
+        if let mode { all[storyId] = mode } else { all[storyId] = nil }
+        defaults.set(all, forKey: Key.alertModes)
+        if let mode {
+            setAlertPreference(storyId, enabled: mode != "mute")
+        }
     }
 }

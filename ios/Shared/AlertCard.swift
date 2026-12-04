@@ -34,7 +34,7 @@ struct AlertCard: View {
                         Text(Words.clock(was.at, now: now)).font(.plex(11.5, bold: true, relativeTo: .caption2))
                     }
                     .foregroundStyle(Theme.muted)
-                    Text(was.title).font(.plex(14, relativeTo: .subheadline)).foregroundStyle(Color(hex: 0x4B5A51))
+                    Text(was.title).font(.plex(14, relativeTo: .subheadline)).foregroundStyle(Theme.earlierAlertText)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(was.source).font(.plex(12, relativeTo: .caption)).foregroundStyle(Theme.muted)
                 }
@@ -44,7 +44,7 @@ struct AlertCard: View {
 
                 Image(systemName: "arrow.down")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Theme.green)
+                    .foregroundStyle(Theme.brand)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
                     .accessibilityHidden(true)
@@ -60,7 +60,7 @@ struct AlertCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(readUpTo == nil ? "الجديد" : "منذ قراءتك · \(Words.devs(new.count))")
                         .font(.plex(11.5, bold: true, relativeTo: .caption2))
-                        .foregroundStyle(Theme.green)
+                        .foregroundStyle(Theme.brand)
                     ForEach(Array(new.prefix(3).enumerated()), id: \.element.id) { i, d in
                         if i > 0 { Divider().overlay(Theme.rule) }
                         VStack(alignment: .leading, spacing: 2) {
@@ -81,7 +81,7 @@ struct AlertCard: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.rule))
                 .overlay(alignment: .leading) {
                     UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12)
-                        .fill(Theme.green).frame(width: 3)
+                        .fill(Theme.brand).frame(width: 3)
                 }
             }
 

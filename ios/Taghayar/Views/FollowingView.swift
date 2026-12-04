@@ -28,7 +28,7 @@ struct FollowingView: View {
                         NavigationLink(value: id) { FollowedRowView(id: id) }
                             .listRowBackground(Theme.paper)
                             .swipeActions {
-                                Button("إيقاف", role: .destructive) { model.unfollow(id) }
+                                Button("إلغاء المتابعة", role: .destructive) { model.unfollow(id) }
                             }
                     }
                 }
@@ -80,7 +80,7 @@ private struct FollowedRowView: View {
             if let latest = row?.developments.first {
                 Text(latest.title).font(.plex(13.5, relativeTo: .subheadline)).foregroundStyle(Theme.ink).lineLimit(2)
                 if new.isEmpty {
-                    Meta(parts: ["قرأت آخر تطور", Words.ago(latest.at)])
+                    Meta(parts: [row?.developments.count == 1 ? "قرأت بداية القصة" : "قرأت آخر تطور", Words.ago(latest.at)])
                 } else {
                     Meta(parts: [Words.ago(latest.at)], highlight: "\(Words.devs(new.count)) منذ قراءتك")
                 }

@@ -27,15 +27,17 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url = new URL(event.notification.data?.url || "/following", self.location.origin).href;
-  event.waitUntil(
-    (async () => {
-      // Trial counter: one alert opened, nothing about who opened it.
-      fetch("/api/app/event", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "alert_opened", platform: "web" }) }).catch(() => {});
-      const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      for (const client of open) {
-        if (client.url === url && "focus" in client) return client.focus();
-      }
-      return self.clients.openWindow(url);
-    })(),
-  );
+  const countOpen = fetch("/api/app/event", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "alert_opened", platform: "web" }),
+  }).catch(() => {});
+  const showStory = async () => {
+    const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of open) {
+      if (client.url === url && "focus" in client) return client.focus();
+    }
+    return self.clients.openWindow(url);
+  };
+  event.waitUntil(Promise.all([countOpen, showStory()]));
 });

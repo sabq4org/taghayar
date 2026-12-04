@@ -2,12 +2,15 @@ import SwiftUI
 import UserNotifications
 
 enum Tab: Hashable { case now, spending, archive, following }
+typealias AlertMode = API.AlertMode
 
 /// One place for what the screens share: the feed, follows, read lines and alert state.
 @Observable
 final class AppModel {
+    var previousOpen: Date?
+
     // Feed
-    var feed: NowResponse? = FeedCache.load()?.feed
+    var feed: NowResponse? = FeedCache.load().map { AppModel.publicFeed($0.feed) }
     var feedError = false
     var loadingFeed = false
     /// When the feed on screen was fetched. Survives launches with the cached copy.
@@ -41,6 +44,20 @@ final class AppModel {
     var alertStatus: UNAuthorizationStatus = .notDetermined
     var deviceToken: String? = SharedStore.deviceToken
     var askForAlerts = false // shows the sheet that explains the rules
+    /// Server-confirmed per-story alert state. Missing means unknown, never enabled.
+    private(set) var serverAlertState: [String: Bool] = [:]
+    private(set) var serverAlertModes: [String: AlertMode] = [:]
+    /// Legacy servers do not advertise this capability, so the UI never claims
+    /// that a daily preference is active until it is confirmed.
+    private(set) var dailyAlertsSupported = false
+    private var alertIntentVersion = 0
+    private var alertSyncTask: Task<Void, Never>?
+    struct AlertOpenRequest: Equatable {
+        let storyId: String
+        let developmentId: String?
+        let id: UUID
+    }
+    private(set) var alertOpenRequest: AlertOpenRequest?
 
     // MARK: Feed
 
@@ -50,7 +67,8 @@ final class AppModel {
         loadingFeed = true
         defer { loadingFeed = false }
         do {
-            let (fresh, data) = try await API.nowWithData()
+            let (rawFresh, data) = try await API.nowWithData()
+            let fresh = Self.publicFeed(rawFresh)
             let now = Date.now
             FeedCache.save(data, at: now)
             feedUpdatedAt = now
@@ -89,6 +107,11 @@ final class AppModel {
         self.pendingFeed = nil
         pendingNewCount = 0
         pendingUpdatedCount = 0
+        // Ranked feeds are curated: retain their server order, but scroll to
+        // the first item that actually caused the pill to appear.
+        if pendingFeed.selectionVersion == 1 {
+            return feed?.stories.first { freshIDs.contains($0.id) || updatedIDs.contains($0.id) }
+        }
         return feed?.stories.first
     }
 
@@ -111,10 +134,25 @@ final class AppModel {
     /// The server's order, except that marked stories come first: new ones, then updated ones.
     private func markedFirst(_ r: NowResponse) -> NowResponse {
         guard !(freshIDs.isEmpty && updatedIDs.isEmpty) else { return r }
+        guard r.selectionVersion != 1 else { return r }
         let added = r.stories.filter { freshIDs.contains($0.id) }
         let updated = r.stories.filter { updatedIDs.contains($0.id) && !freshIDs.contains($0.id) }
         let rest = r.stories.filter { !freshIDs.contains($0.id) && !updatedIDs.contains($0.id) }
-        return NowResponse(outlets: r.outlets, stories: added + updated + rest, sections: r.sections)
+        return NowResponse(outlets: r.outlets, stories: added + updated + rest, selectionVersion: r.selectionVersion, sections: r.sections)
+    }
+
+    /// The server selects the current feed. Older versions use a two-contributor eligibility rule.
+    private static func publicFeed(_ response: NowResponse) -> NowResponse {
+        NowResponse(
+            outlets: response.outlets,
+            stories: response.selectionVersion == 1
+                ? response.stories
+                : response.stories.filter {
+                    $0.developments > 1 && ($0.contributingOutlets ?? 2) >= 2
+                },
+            selectionVersion: response.selectionVersion,
+            sections: response.sections
+        )
     }
 
     // MARK: Read line
@@ -137,7 +175,10 @@ final class AppModel {
     func unread(_ id: String) -> [FollowedRow.Item] {
         guard let row = followedRows[id] else { return [] }
         guard let line = readUpTo(id) else { return [] }
-        return row.developments.filter { $0.fetchedAt > line }
+        // A singleton response is the opening item, not a development. Older
+        // servers do not identify it separately, so never surface it as unread.
+        guard row.developments.count > 1 else { return [] }
+        return row.developments.filter { $0.isOpening != true && $0.fetchedAt > line }
     }
 
     var unreadStories: [String] { follows.filter { !unread($0).isEmpty } }
@@ -158,9 +199,13 @@ final class AppModel {
         follows.insert(id, at: 0)
         SharedStore.follows = follows
         SharedStore.markRead(id, upTo: newest ?? .now)
+        SharedStore.setAlertMode(id, mode: AlertMode.instant.rawValue)
+        serverAlertState[id] = nil
+        serverAlertModes[id] = nil
+        alertIntentVersion += 1
         readVersion += 1
         API.count("followed")
-        if let token = deviceToken { Task { await API.alerts("follow", token: token, storyId: id) } }
+        requestAlertSync()
         Task { await loadFollowed() }
         if alertStatus == .notDetermined && !SharedStore.askedForAlerts { askForAlerts = true }
     }
@@ -169,20 +214,24 @@ final class AppModel {
         Task { await unfollowNow(id) }
     }
 
-    /// Awaitable, so an alert action that started the app in the background can finish
-    /// telling the server before iOS suspends it. A failed request is caught by `reconcile`.
+    /// Remove the local follow immediately, then reconcile the alert subscription.
     func unfollowNow(_ id: String) async {
+        alertIntentVersion += 1
         SharedStore.forget(id)
         follows = SharedStore.follows
         followedRows[id] = nil
+        SharedStore.setAlertPreference(id, enabled: nil)
+        serverAlertState[id] = nil
         readVersion += 1
-        if let token = deviceToken { await API.alerts("unfollow", token: token, storyId: id) }
+        requestAlertSync()
         await AlertAction.clearDelivered(storyId: id)
         await updateBadge()
+        await alertSyncTask?.value
     }
 
     func loadFollowed() async {
-        guard let rows = try? await API.followed(follows) else { return }
+        let requested = follows
+        guard let rows = try? await API.followed(requested), requested == follows else { return }
         followedRows = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
         await updateBadge()
     }
@@ -210,25 +259,57 @@ final class AppModel {
     }
 
     func gotToken(_ token: String) {
-        deviceToken = token
-        SharedStore.deviceToken = token
-        Task { await reconcile(token: token) }
+        if deviceToken != token {
+            deviceToken = token
+            SharedStore.deviceToken = token
+            serverAlertState.removeAll()
+            serverAlertModes.removeAll()
+            dailyAlertsSupported = false
+            alertIntentVersion += 1
+        }
+        requestAlertSync()
     }
 
-    /// The device is the source of truth for follows: the server gets what it is missing
-    /// and drops what the reader stopped following, whatever request failed before.
-    func reconcile(token: String) async {
-        guard let onServer = await API.alertedStories(token: token) else {
-            // Status unknown (alerts off, offline): at least make sure every follow is there.
-            if !follows.isEmpty { await API.alerts("follow", token: token, storyIds: Array(follows.prefix(100))) }
-            return
-        }
-        let local = Set(follows)
-        for id in onServer where !local.contains(id) {
-            await API.alerts("unfollow", token: token, storyId: id)
-        }
-        let missing = follows.filter { !onServer.contains($0) }
-        if !missing.isEmpty { await API.alerts("follow", token: token, storyIds: Array(missing.prefix(100))) }
+    func storyAlertsEnabled(_ id: String) -> Bool? { serverAlertState[id] }
+
+    func wantsStoryAlerts(_ id: String) -> Bool {
+        _ = alertIntentVersion // Observe changes to the preference kept in the shared store.
+        return SharedStore.alertMode(id) != "mute"
+    }
+
+    func alertMode(_ id: String) -> AlertMode {
+        _ = alertIntentVersion
+        return serverAlertModes[id] ?? AlertMode(rawValue: SharedStore.alertMode(id)) ?? .instant
+    }
+
+    func setStoryAlerts(_ id: String, enabled: Bool) {
+        setStoryAlertMode(id, mode: enabled ? .instant : .mute)
+    }
+
+    func setStoryAlertMode(_ id: String, mode: AlertMode) {
+        guard isFollowing(id) else { return }
+        guard mode != .daily || dailyAlertsSupported else { return }
+        SharedStore.setAlertMode(id, mode: mode.rawValue)
+        serverAlertState[id] = nil
+        serverAlertModes[id] = nil
+        alertIntentVersion += 1
+        requestAlertSync()
+    }
+
+    /// A notification action may run only until this async method returns.
+    func setStoryAlertsNow(_ id: String, enabled: Bool) async {
+        setStoryAlerts(id, enabled: enabled)
+        await alertSyncTask?.value
+    }
+
+    func setStoryAlertModeNow(_ id: String, mode: AlertMode) async {
+        setStoryAlertMode(id, mode: mode)
+        await alertSyncTask?.value
+    }
+
+    func syncAlerts() async {
+        requestAlertSync()
+        await alertSyncTask?.value
     }
 
     func updateBadge() async {
@@ -238,10 +319,110 @@ final class AppModel {
         try? await UNUserNotificationCenter.current().setBadgeCount(unreadStories.count)
     }
 
-    /// From an alert tap or «افتح عند ما استجد».
-    func open(storyId: String) {
+    /// Only a notification tap requests a scroll to the first unread development.
+    func open(storyId: String, fromAlert: Bool = false, developmentId: String? = nil) {
         tab = .now
         nowPath = [storyId]
+        alertOpenRequest = (fromAlert || developmentId != nil)
+            ? AlertOpenRequest(storyId: storyId, developmentId: developmentId, id: UUID())
+            : nil
+    }
+
+    func openFollowingFromAlert() {
+        tab = .following
+        followingPath = []
+        Task { await loadFollowed() }
+    }
+
+    func consumeAlertOpenRequest(id: UUID) {
+        if alertOpenRequest?.id == id { alertOpenRequest = nil }
+    }
+
+    // MARK: Alert synchronization
+
+    private func requestAlertSync() {
+        guard alertSyncTask == nil else { return }
+        alertSyncTask = Task { [weak self] in
+            await self?.runAlertSyncLoop()
+        }
+    }
+
+    private func runAlertSyncLoop() async {
+        defer { alertSyncTask = nil }
+        while let token = deviceToken {
+            let version = alertIntentVersion
+            let status = await API.alertStatus(token: token)
+            guard version == alertIntentVersion else { continue }
+            guard let status else {
+                serverAlertState.removeAll()
+                serverAlertModes.removeAll()
+                dailyAlertsSupported = false
+                return
+            }
+
+            dailyAlertsSupported = status.dailySupported
+            let desiredModes = Dictionary(uniqueKeysWithValues: follows.map { id in
+                let local = AlertMode(rawValue: SharedStore.alertMode(id)) ?? .instant
+                return (id, local)
+            })
+            let actual = Set(status.stories)
+            let desired = Set(status.dailySupported ? follows : follows.filter { desiredModes[$0] == .instant })
+            let remove = actual.subtracting(desired)
+            let add = Array(desired.subtracting(actual))
+            var confirmed = actual
+            var confirmedModes = status.modes
+
+            for id in remove {
+                guard version == alertIntentVersion else { break }
+                _ = await API.alerts("unfollow", token: token, storyId: id)
+            }
+            for mode in AlertMode.allCases {
+                let ids = add.filter { desiredModes[$0] == mode }
+                for start in stride(from: 0, to: ids.count, by: 100) {
+                    guard version == alertIntentVersion else { break }
+                    let chunk = Array(ids[start..<min(start + 100, ids.count)])
+                    _ = await API.alerts("follow", token: token, storyIds: chunk, mode: mode)
+                }
+            }
+            let changeMode = desired.intersection(actual).filter { (confirmedModes[$0] ?? .instant) != desiredModes[$0] }
+            for id in changeMode {
+                guard version == alertIntentVersion else { break }
+                _ = await API.alerts("mode", token: token, storyId: id, mode: desiredModes[id])
+            }
+            guard version == alertIntentVersion else { continue }
+            if !remove.isEmpty || !add.isEmpty || !changeMode.isEmpty {
+                let updated = await API.alertStatus(token: token)
+                guard version == alertIntentVersion else { continue }
+                guard let updated else {
+                    serverAlertState.removeAll()
+                    serverAlertModes.removeAll()
+                    return
+                }
+                confirmed = Set(updated.stories)
+                confirmedModes = updated.modes
+                dailyAlertsSupported = updated.dailySupported
+            }
+
+            var states = [String: Bool]()
+            var modes = [String: AlertMode]()
+            for id in follows where confirmed.contains(id) == desired.contains(id) {
+                guard let requested = desiredModes[id] else { continue }
+                if !confirmed.contains(id) {
+                    // Old servers represent a mute by removing the subscription.
+                    states[id] = false
+                    modes[id] = requested
+                } else if (confirmedModes[id] ?? .instant) == requested {
+                    states[id] = requested != .mute
+                    modes[id] = requested
+                }
+            }
+            serverAlertState = states
+            serverAlertModes = modes
+            return // Unconfirmed changes remain local and retry on the next foreground sync.
+        }
+        serverAlertState.removeAll()
+        serverAlertModes.removeAll()
+        dailyAlertsSupported = false
     }
 }
 
