@@ -47,17 +47,22 @@ test("llm: the caller asks Claude for structured output with fallbacks, and read
 // A pool that answers enrichDue's queries from fixtures and records the inserts.
 function fakePool({ devs = [], earlier = [], stories = [] }) {
   const inserts = [];
-  return {
+  const pool = {
     inserts,
+    connect: async () => ({ query: pool.query, release: () => {} }),
     query: async (sql, args) => {
+      if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return inserts.push([sql]), { rows: [] };
       if (sql.includes("INSERT INTO article_lines")) return inserts.push(["line", ...args]), { rows: [] };
       if (sql.includes("INSERT INTO story_sections")) return inserts.push(["section", ...args]), { rows: [] };
+      if (sql.includes("SET is_development = false")) return inserts.push(["demote", ...args]), { rows: [] };
+      if (sql.includes("SET last_development_at")) return inserts.push(["story", ...args]), { rows: [] };
       if (sql.includes("NOT EXISTS (SELECT 1 FROM article_lines")) return { rows: devs };
       if (sql.includes("(a.published_at, a.id) <")) return { rows: earlier };
       if (sql.includes("NOT EXISTS (SELECT 1 FROM story_sections")) return { rows: stories };
       throw new Error(`unexpected query: ${sql.slice(0, 60)}`);
     },
   };
+  return pool;
 }
 
 test("llm: one pass stores lines and sections, keeps unusable lines as empty, skips failures", async () => {
@@ -79,10 +84,14 @@ test("llm: one pass stores lines and sections, keeps unusable lines as empty, sk
     { section: "nonsense" },
   ];
   const r = await enrichDue(pool, { call: async (req) => (prompts.push(req.prompt), answers.shift()) });
-  assert.deepEqual(r, { lines: 2, sections: 1, failed: 2 });
+  assert.deepEqual(r, { lines: 2, sections: 1, failed: 2, demoted: 1 });
   assert.deepEqual(pool.inserts, [
     ["line", 1, "موعد جديد", true, "claude-opus-5-5"],
+    ["BEGIN"],
     ["line", 2, null, false, "claude-opus-5-5"],
+    ["demote", 2],
+    ["story", 9],
+    ["COMMIT"],
     ["section", 9, "economy", "claude-opus-5-5"],
   ]);
   assert.ok(prompts[0].indexOf("older") < prompts[0].indexOf("newer"), "earlier developments are shown oldest first");
@@ -92,7 +101,14 @@ test("llm: one pass stores lines and sections, keeps unusable lines as empty, sk
 test("llm: a thrown request counts as a failure and the pass goes on", async () => {
   const pool = fakePool({ devs: [{ id: 1, story_id: 9, title: "t", summary: "", source: "a", story_title: "s" }], stories: [] });
   const r = await enrichDue(pool, { call: async () => { throw new Error("overloaded"); } });
-  assert.deepEqual(r, { lines: 0, sections: 0, failed: 1 });
+  assert.deepEqual(r, { lines: 0, sections: 0, failed: 1, demoted: 0 });
+});
+
+test("llm: «لا جديد» on a story's first article keeps it, and the quick pass skips sections", async () => {
+  const pool = fakePool({ devs: [{ id: 1, story_id: 9, title: "t", summary: "", source: "a", story_title: "s" }], earlier: [], stories: [{ id: 9, title: "s", headlines: ["h"] }] });
+  const r = await enrichDue(pool, { call: async () => ({ adds_something: false, line: "لا جديد" }), sections: false });
+  assert.deepEqual(r, { lines: 1, sections: 0, failed: 0, demoted: 0 });
+  assert.deepEqual(pool.inserts, [["line", 1, "لا جديد", false, "claude-opus-5-5"]]);
 });
 
 test("llm: pages show the stored line, the section links, and the headline when there is no line", async () => {
