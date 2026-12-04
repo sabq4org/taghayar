@@ -123,6 +123,60 @@ test("push: follow, send, throttle, quiet hours, 410 and expiry", { skip: !url &
     assert.equal(r.removed, 1);
     assert.deepEqual(await followedStories(db, b), []);
 
+    // Temporary trouble (the reviewer's case: 5 due stories, the service answers 503)
+    // never costs the subscription, and the alerts are retried on the next run.
+    const c = cleanSubscription(sub("https://fcm.googleapis.com/fcm/send/device-c"));
+    const extra = [];
+    for (let i = 0; i < 5; i++) {
+      const { rows: r5 } = await db.query(
+        `INSERT INTO stories (title, created_at, last_article_at, last_development_at) VALUES ($1, $2, $2, $2) RETURNING id`,
+        [`قصة ${i}`, new Date("2026-12-05T05:00:00Z")],
+      );
+      extra.push(String(r5[0].id));
+    }
+    await db.query(`DELETE FROM push_follows WHERE subscription_id = (SELECT id FROM push_subscriptions WHERE endpoint = $1)`, [a.endpoint]);
+    for (const id of extra) await followStory(db, c, id);
+    for (const [i, id] of extra.entries()) {
+      await db.query(
+        `INSERT INTO articles (source_id, guid, url, title, published_at, fetched_at, story_id, is_development)
+         VALUES ('okaz', $1, 'https://x/a', 'جديد', $2, $2, $3, true)`,
+        [`extra-${i}`, new Date("2026-12-05T05:10:00Z"), id],
+      );
+    }
+    const down = async () => { throw Object.assign(new Error("unavailable"), { statusCode: 503 }); };
+    const r503 = await sendDue(db, { now: new Date("2026-12-05T05:11:00Z"), send: down });
+    assert.equal(r503.retry, 5);
+    assert.equal(r503.removed, 0);
+    assert.equal((await followedStories(db, c)).length, 5, "subscription and follows kept");
+    const noKey = async () => { throw Object.assign(new Error("bad key"), { statusCode: 403 }); };
+    for (let i = 0; i < 6; i++) await sendDue(db, { now: new Date(Date.parse("2026-12-05T05:12:00Z") + i * 60_000), send: noKey });
+    assert.equal((await followedStories(db, c)).length, 5, "our own key errors never delete readers");
+    const before = sent.length;
+    const back = await sendDue(db, { now: new Date("2026-12-05T05:30:00Z"), send });
+    assert.equal(back.sent, 5, "held alerts go out once the service is back");
+    assert.equal(sent.length - before, 5);
+
+    // A definite rejection counts once per run, not once per story; five runs remove it.
+    for (const [i, id] of extra.entries()) {
+      await db.query(
+        `INSERT INTO articles (source_id, guid, url, title, published_at, fetched_at, story_id, is_development)
+         VALUES ('okaz', $1, 'https://x/a', 'أحدث', $2, $2, $3, true)`,
+        [`extra2-${i}`, new Date("2026-12-05T06:00:00Z"), id],
+      );
+    }
+    const reject = async () => { throw Object.assign(new Error("bad request"), { statusCode: 400 }); };
+    const once = await sendDue(db, { now: new Date("2026-12-05T06:01:00Z"), send: reject });
+    assert.equal(once.removed, 0);
+    const { rows: fails } = await db.query(`SELECT failures FROM push_subscriptions WHERE endpoint = $1`, [c.endpoint]);
+    assert.equal(fails[0].failures, 1);
+    await db.query(`UPDATE push_subscriptions SET failures = 4 WHERE endpoint = $1`, [c.endpoint]);
+    await db.query(
+      `INSERT INTO articles (source_id, guid, url, title, published_at, fetched_at, story_id, is_development)
+       VALUES ('okaz', 'extra3', 'https://x/a', 'آخر', $1, $1, $2, true)`,
+      [new Date("2026-12-05T07:00:00Z"), extra[0]],
+    );
+    assert.equal((await sendDue(db, { now: new Date("2026-12-05T07:01:00Z"), send: reject })).removed, 1);
+
     // Unfollow, then expiry after 7 days without a development.
     await unfollowStory(db, a, storyId);
     assert.deepEqual(await followedStories(db, a), []);
@@ -144,6 +198,12 @@ test("push: follow, send, throttle, quiet hours, 410 and expiry", { skip: !url &
       assert.equal((await post("/api/push/follow", { subscription: sub("https://evil.example/x"), storyId })).status, 400);
       assert.equal((await post("/api/push/follow", { subscription: raw, storyId: "1; drop" })).status, 400);
       assert.equal((await post("/api/push/follow", { subscription: raw, storyId })).status, 204);
+      // Enabling from «أتابعها»: all stories in one request.
+      assert.equal((await post("/api/push/follow", { subscription: raw, storyIds: [storyId, extra[1]] })).status, 204);
+      assert.equal((await post("/api/push/follow", { subscription: raw, storyIds: Array(101).fill(storyId) })).status, 400);
+      assert.equal((await post("/api/push/follow", { subscription: raw, storyIds: ["1", "x"] })).status, 400);
+      assert.deepEqual((await (await post("/api/push/status", { subscription: raw })).json()).stories.sort(), [storyId, extra[1]].sort());
+      await post("/api/push/unfollow", { subscription: raw, storyId: extra[1] });
       const status = await post("/api/push/status", { subscription: raw });
       assert.deepEqual(await status.json(), { stories: [storyId] });
       assert.equal((await post("/api/push/unsubscribe", { subscription: raw })).status, 204);

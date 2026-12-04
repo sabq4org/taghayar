@@ -17,7 +17,7 @@ import { collectOnce } from "./lib/collector.js";
 import { movingPage, storyPage, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey } from "./lib/views.js";
 import { posTablesReady, loadSpending } from "./lib/pos-db.js";
 import { spendingPage, cityPage } from "./lib/pos-views.js";
-import { cleanSubscription, followStory, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
+import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -206,6 +206,12 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         }
         if (action === "status") {
           return send(res, 200, JSON.stringify({ stories: await followedStories(db, sub) }), "application/json; charset=utf-8", { "cache-control": "no-store" });
+        }
+        if (action === "follow" && Array.isArray(body.storyIds)) {
+          const ids = body.storyIds.map(String);
+          if (!ids.length || ids.length > 100 || !ids.every((id) => /^\d{1,15}$/.test(id))) return send(res, 400, "", "text/plain");
+          await followStories(db, sub, [...new Set(ids)]);
+          return send(res, 204, "", "text/plain");
         }
         const storyId = String(body.storyId ?? "");
         if (!/^\d{1,15}$/.test(storyId)) return send(res, 400, "", "text/plain");

@@ -41,7 +41,7 @@
   let alertIds = new Set(); // stories that alert on this device, as the server has them
 
   const BELL = `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v2.6L2 11v1h12v-1l-1.5-2.4V6A4.5 4.5 0 0 0 8 1.5Zm-1.8 11.5a1.8 1.8 0 0 0 3.6 0Z"/></svg>`;
-  const IOS_STEPS = `<ol><li>اضغط زر المشاركة أسفل سفاري.</li><li>اختر «إضافة إلى الشاشة الرئيسية».</li><li>افتح «وش تغيّر؟» من الشاشة الرئيسية، ثم اضغط «فعّل التنبيهات».</li></ol>`;
+  const IOS_STEPS = `<ol><li>اضغط زر المشاركة أسفل سفاري.</li><li>اختر «إضافة إلى الشاشة الرئيسية».</li><li>افتح «وش تغيّر؟» من الشاشة الرئيسية، وتابع القصة من هناك، ثم اضغط «فعّل التنبيهات».</li></ol><p class="push-fine">التطبيق المضاف لا يرى متابعاتك في سفاري، فتابع القصص من داخله.</p>`;
   const DENIED = "التنبيهات محظورة لهذا الموقع في إعدادات المتصفح. اسمح بها من الإعدادات ثم أعد تحميل الصفحة.";
 
   function keyBytes(b64) {
@@ -69,11 +69,11 @@
       (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(PUSH_KEY) }))
     );
   }
-  async function pushApi(action, sub, storyId) {
+  async function pushApi(action, sub, storyId, storyIds) {
     const res = await fetch(`/api/push/${action}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ subscription: sub.toJSON(), storyId }),
+      body: JSON.stringify({ subscription: sub.toJSON(), storyId, storyIds }),
     });
     if (!res.ok) throw new Error(`push ${action}: ${res.status}`);
     return res.status === 200 ? res.json() : null;
@@ -167,9 +167,15 @@
           btnEl.disabled = false;
           return;
         }
-        // From the story page: this story. From «أتابعها»: every story followed here.
-        const ids = head ? [head.dataset.story] : Object.keys(follows);
-        for (const id of ids) await setAlert(id, true);
+        // From the story page: this story. From «أتابعها»: every story followed here, in one request.
+        if (head) await setAlert(head.dataset.story, true);
+        else {
+          const ids = Object.keys(follows).slice(0, MAX_FOLLOWS);
+          if (ids.length) {
+            await pushApi("follow", sub, undefined, ids);
+            ids.forEach((id) => alertIds.add(id));
+          }
+        }
         if (head) paintSlot("ask", sub);
         refresh();
       } catch {
