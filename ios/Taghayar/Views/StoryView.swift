@@ -203,6 +203,40 @@ struct StoryView: View {
             FollowHead(id: id, newest: newest).padding(.bottom, 16)
             Rectangle().fill(Theme.rule).frame(height: 1).padding(.bottom, 18)
 
+            if let brief = d.brief, !brief.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Text("الخلاصة الآن")
+                            .font(.plex(13.5, bold: true, relativeTo: .footnote))
+                            .foregroundStyle(Theme.brand)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                        if let keyFact = d.keyFact, !keyFact.isEmpty {
+                            Text(keyFact)
+                                .font(.plex(12, bold: true, relativeTo: .caption))
+                                .foregroundStyle(Theme.dark)
+                                .padding(.horizontal, 8).padding(.vertical, 2)
+                                .background(Theme.updateBackground, in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.rule))
+                        }
+                    }
+                    Text(brief)
+                        .font(.plex(16, relativeTo: .body))
+                        .foregroundStyle(Theme.ink)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(Theme.brand).frame(width: 4)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.rule))
+                .padding(.bottom, 20)
+            }
+
             if !sequence.isEmpty {
                 Text(developments.isEmpty ? "ما ورد حتى الآن" : "ما أضافته المصادر")
                     .font(.plex(22, bold: true, relativeTo: .title2))
@@ -504,12 +538,26 @@ private struct EventView: View {
             switch kind {
             case .latest:
                 Text("آخر ما ورد").font(.plex(13.5, bold: true, relativeTo: .footnote)).foregroundStyle(Theme.brand)
+                if let label = dev.changeLabel, !label.isEmpty {
+                    Text(label)
+                        .font(.plex(11.5, bold: true, relativeTo: .caption2))
+                        .foregroundStyle(Theme.dark)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Theme.soft, in: RoundedRectangle(cornerRadius: 5))
+                }
                 Text("\(Words.ago(dev.at)) / \(Words.clock(dev.at, now: dev.at))")
                     .font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
             case .opening:
                 Text("بداية القصة").font(.plex(13.5, bold: true, relativeTo: .footnote)).foregroundStyle(Theme.ink)
                 Text(Words.clock(dev.at, now: dev.at)).font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
             case .development:
+                if let label = dev.changeLabel, !label.isEmpty {
+                    Text(label)
+                        .font(.plex(11.5, bold: true, relativeTo: .caption2))
+                        .foregroundStyle(Theme.dark)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Theme.soft, in: RoundedRectangle(cornerRadius: 5))
+                }
                 Text(Words.clock(dev.at, now: dev.at)).font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 0)

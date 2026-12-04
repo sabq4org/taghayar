@@ -296,3 +296,10 @@ test("a system, a draft, an event and a foreign regime are not Saudi regulations
   // Without a Saudi place or the gazette, an unattributed single report is not enough.
   assert.equal(assess("ضوابط جديدة لتأجير العقارات", "", { latest_source_id: "sabq", outlets: 1 }).tier, "omit");
 });
+
+test("major Saudi citizen-impact services and regional weather qualify", () => {
+  const assess = (title, summary = "", extra = {}) => assessStory(story(title, summary, extra), now);
+  assert.equal(assess("حساب المواطن يودع 3.4 مليارات ريال دعم دفعة ديسمبر للمستفيدين", "", { latest_source_id: "sabq", outlets: 1 }).tier, "lead");
+  assert.equal(assess("أرامكو تعلن مراجعة أسعار الديزل في المملكة", "", { latest_source_id: "sabq", outlets: 1 }).tier, "lead");
+  assert.equal(assess("أمطار غزيرة على الباحة وعسير حتى مساء الغد", "", { latest_source_id: "sabq", outlets: 1 }).tier, "brief");
+});

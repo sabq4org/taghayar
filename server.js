@@ -17,13 +17,13 @@ import { brotliCompressSync, gzipSync, constants as zlibConstants } from "node:z
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { createPool, movingNow, storyWithArticles, developmentsFor, addReport, sourceCount, upsertSources, indexableStories, archiveStories } from "./lib/db.js";
+import { createPool, movingNow, movingCandidates, storyWithArticles, developmentsFor, addReport, sourceCount, upsertSources, indexableStories, archiveStories, searchStories } from "./lib/db.js";
 import { collectOnce } from "./lib/collector.js";
-import { appSummary, esc, layout, movingPage, storyPage, archivePage, developmentsOf, safeHref, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey, sitemapXml, rssXml, STORY_MIN_OUTLETS } from "./lib/views.js";
+import { appSummary, esc, layout, movingPage, todayPage, searchPage, storyPage, archivePage, developmentsOf, safeHref, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey, sitemapXml, rssXml, STORY_MIN_OUTLETS, todayDateLabel, todayDateKey } from "./lib/views.js";
 import { posTablesReady, loadSpending } from "./lib/pos-db.js";
 import { spendingPage, cityPage, cityKeys } from "./lib/pos-views.js";
 import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
-import { llmCaller, llmTablesReady, enrichDue, enrichMoving, enrichStory, SECTIONS } from "./lib/llm.js";
+import { llmCaller, llmTablesReady, enrichDue, rankDue, enrichMoving, enrichStory, SECTIONS, CHANGE_KINDS } from "./lib/llm.js";
 import { cleanEvent, countEvent, metricsTablesReady, metricsReport, metricsPage } from "./lib/metrics.js";
 import { cleanToken, cleanAlertMode, followApns, followApnsMany, unfollowApns, removeApnsDevice, followedApns, apnsStatus, setApnsMode, apnsTablesReady, apnsDailyTablesReady, sendApnsDue, apnsSender } from "./lib/apns.js";
 import { sendApnsDigestDue } from "./lib/apns-digest.js";
@@ -122,12 +122,23 @@ export function appNow(stories, outlets, sections = null) {
     ...(sections ? { sections: Object.entries(sections).map(([key, label]) => ({ key, label })) } : {}),
     stories: stories.map((s) => ({
       id: String(s.id),
-      title: s.title,
+      title: s.brief_headline || s.title,
+      brief: s.status_now ?? null,
+      keyFact: s.key_fact ?? null,
       outlets: s.outlets,
       contributingOutlets: s.outlets,
       developments: s.developments,
       recentDevs: s.recent_devs,
-      latest: { id: String(s.latest_id), title: s.latest_title, line: s.latest_line ?? null, source: s.latest_source, at: iso(s.latest_at), fetchedAt: iso(s.latest_fetched_at) },
+      latest: {
+        id: String(s.latest_id),
+        title: s.latest_title,
+        line: s.latest_line ?? null,
+        changeKind: s.latest_change_kind ?? null,
+        changeLabel: (s.latest_change_kind && CHANGE_KINDS[s.latest_change_kind]) || null,
+        source: s.latest_source,
+        at: iso(s.latest_at),
+        fetchedAt: iso(s.latest_fetched_at),
+      },
       section: s.section ?? null,
       hourly: s.hourly,
       lastDevelopmentAt: iso(s.last_development_at),
@@ -146,12 +157,48 @@ export function appArchive({ stories, total, page, pageSize }) {
     total,
     stories: stories.map((s) => ({
       id: String(s.id),
-      title: s.title,
+      title: s.brief_headline || s.title,
+      ...(s.status_now ? { brief: s.status_now } : {}),
+      ...(s.key_fact ? { keyFact: s.key_fact } : {}),
       outlets: s.outlets,
       contributingOutlets: s.outlets,
       developments: s.developments,
       createdAt: iso(s.created_at),
-      latest: { title: s.latest_title, source: s.latest_source, at: iso(s.latest_at) },
+      latest: { title: s.latest_line || s.latest_title, source: s.latest_source, at: iso(s.latest_at) },
+    })),
+  };
+}
+
+// Daily executive briefing for the app («خلاصة اليوم في دقيقة»).
+export function appToday(stories, outlets, now, sections = null) {
+  const top = stories.slice(0, 6);
+  const developmentsCount = top.reduce((sum, s) => sum + Math.max(0, (Number(s.developments) || 0) - 1), 0);
+  const base = appNow(top, outlets, sections);
+  return {
+    date: todayDateKey(now),
+    dateLabel: todayDateLabel(now),
+    outlets,
+    storiesCount: top.length,
+    developmentsCount,
+    stories: base.stories,
+  };
+}
+
+// Arabic-normalized story search results for the app.
+export function appSearch({ query, stories }) {
+  return {
+    query: String(query ?? "").trim(),
+    total: stories.length,
+    stories: stories.map((s) => ({
+      id: String(s.id),
+      title: s.brief_headline || s.title,
+      brief: s.status_now ?? null,
+      keyFact: s.key_fact ?? null,
+      outlets: s.outlets,
+      contributingOutlets: s.outlets,
+      developments: s.developments,
+      createdAt: iso(s.created_at),
+      latest: { title: s.latest_line || s.latest_title, source: s.latest_source, at: iso(s.latest_at) },
     })),
   };
 }
@@ -172,7 +219,9 @@ export function appStoryJson({ story, articles }) {
   const contributors = outletMix(contributions);
   return {
     id: String(story.id),
-    title: story.title,
+    title: story.brief_headline || story.title,
+    brief: story.status_now ?? null,
+    keyFact: story.key_fact ?? null,
     section: story.section ?? null,
     createdAt: iso(story.created_at),
     outlets: contributors.length,
@@ -181,6 +230,8 @@ export function appStoryJson({ story, articles }) {
       title: d.title,
       summary: appSummary(d.summary, d.title),
       line: d.new_line ?? null,
+      changeKind: d.change_kind ?? null,
+      changeLabel: (d.change_kind && CHANGE_KINDS[d.change_kind]) || null,
       source: d.source_name,
       sourceId: d.source_id,
       url: link(d.url),
@@ -248,6 +299,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
   const origin = String(baseUrl || "https://taghayar.com").replace(/\/+$/, "");
   const allowReport = rateLimiter(10, 60_000);
   const allowPush = rateLimiter(60, 60_000);
+  const allowSearch = rateLimiter(60, 60_000);
   const apnsOn = typeof apns === "function" ? apns : () => apns;
   const apnsDailyOn = typeof apnsDaily === "function" ? apnsDaily : () => apnsDaily;
   const pushOn = typeof push === "function" ? push : () => push;
@@ -264,6 +316,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
     const latestStoryAt = stories[0]?.updated_at;
     const urls = [
       { loc: `${origin}/`, ...(latestStoryAt ? { lastmod: latestStoryAt } : {}) },
+      { loc: `${origin}/today`, ...(latestStoryAt ? { lastmod: latestStoryAt } : {}) },
       { loc: `${origin}/archive`, ...(latestStoryAt ? { lastmod: latestStoryAt } : {}) },
     ];
     if (spendingOn()) {
@@ -342,6 +395,25 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         const page = movingPage({ stories, allStories: all, outlets, now, baseUrl: origin, sections: llmOn() ? SECTIONS : null, section });
         return send(res, 200, page, undefined, { "cache-control": "no-cache" });
       }
+      if (isRead && p === "/today") {
+        const [stories, outlets] = await Promise.all([movingNow(db, now, 6), sourceCount(db)]);
+        if (llmOn()) await enrichMoving(db, stories);
+        const page = todayPage({ stories, outlets, now, baseUrl: origin, sections: llmOn() ? SECTIONS : null });
+        return send(res, 200, page, undefined, { "cache-control": "no-cache" });
+      }
+      if (isRead && p === "/search") {
+        const q = (url.searchParams.get("q") || "").slice(0, 120);
+        if (q.trim() && !allowSearch(clientIp(req))) {
+          return send(res, 429, messagePage({ title: "طلبات كثيرة", text: "جرّب البحث مرة أخرى بعد دقيقة.", outlets: await sourceCount(db) }));
+        }
+        const [{ stories }, outlets] = await Promise.all([
+          q.trim() ? searchStories(db, q, now, { limit: 30 }) : Promise.resolve({ stories: [] }),
+          sourceCount(db),
+        ]);
+        if (llmOn() && stories.length) await enrichMoving(db, stories);
+        const page = searchPage({ query: q, stories, outlets, now, baseUrl: origin, sections: llmOn() ? SECTIONS : null });
+        return send(res, 200, page, undefined, { "cache-control": "no-cache" });
+      }
       if (isRead && p === "/archive") {
         const pageParam = url.searchParams.get("page");
         if (pageParam === "1") {
@@ -405,6 +477,18 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         const [stories, outlets] = await Promise.all([movingNow(db, now), sourceCount(db)]);
         if (llmOn()) await enrichMoving(db, stories);
         return send(res, 200, JSON.stringify(appNow(stories, outlets, llmOn() ? SECTIONS : null)), JSON_TYPE, { "cache-control": "no-store" });
+      }
+      if (isRead && p === "/api/app/today") {
+        const [stories, outlets] = await Promise.all([movingNow(db, now, 6), sourceCount(db)]);
+        if (llmOn()) await enrichMoving(db, stories);
+        return send(res, 200, JSON.stringify(appToday(stories, outlets, now, llmOn() ? SECTIONS : null)), JSON_TYPE, { "cache-control": "no-store" });
+      }
+      if (isRead && p === "/api/app/search") {
+        const q = (url.searchParams.get("q") || "").slice(0, 120);
+        if (q.trim() && !allowSearch(clientIp(req))) return send(res, 429, "{}", JSON_TYPE, { "cache-control": "no-store" });
+        const { stories } = q.trim() ? await searchStories(db, q, now, { limit: 30 }) : { stories: [] };
+        if (llmOn() && stories.length) await enrichMoving(db, stories);
+        return send(res, 200, JSON.stringify(appSearch({ query: q, stories })), JSON_TYPE, { "cache-control": "no-store" });
       }
       if (isRead && p === "/api/app/archive") {
         const pageParam = url.searchParams.get("page") ?? "1";
@@ -571,9 +655,15 @@ async function main() {
     // A quick pass over the newest developments first, so one Claude finds adds nothing
     // («لا جديد») is filed as a copy before it can send an alert. Alerts wait for the rest
     // (`hold`, lib/push.js) until a later pass checks them.
+    let featuredIds = [];
     if (llmCall) {
       try {
-        const r = await enrichDue(pool, { call: llmCall, limit: 5, sections: false });
+        featuredIds = (await movingNow(pool, new Date())).map((s) => s.id);
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event: "llm-featured", message: err.message }));
+      }
+      try {
+        const r = await enrichDue(pool, { call: llmCall, limit: 5, sections: false, briefs: false, storyIds: featuredIds });
         if (r.lines || r.failed) console.log(JSON.stringify({ level: "info", event: "llm-first", ...r }));
       } catch (err) {
         console.error(JSON.stringify({ level: "error", event: "llm-first", message: err.message }));
@@ -589,13 +679,20 @@ async function main() {
         console.error(JSON.stringify({ level: "error", event, message: err.message }));
       }
     }
-    // The rest of the lines, and sections, after alerts.
+    // The rest of the lines, sections, and living editorial briefs, after alerts.
     if (llmCall) {
       try {
-        const r = await enrichDue(pool, { call: llmCall });
-        if (r.lines || r.sections || r.failed) console.log(JSON.stringify({ level: "info", event: "llm", ...r }));
+        const r = await enrichDue(pool, { call: llmCall, storyIds: featuredIds });
+        if (r.lines || r.sections || r.briefs || r.failed) console.log(JSON.stringify({ level: "info", event: "llm", ...r }));
       } catch (err) {
         console.error(JSON.stringify({ level: "error", event: "llm", message: err.message }));
+      }
+      try {
+        const candidates = await movingCandidates(pool, new Date());
+        const r = await rankDue(pool, { call: llmCall, candidates });
+        if (r.ranked || r.failed) console.log(JSON.stringify({ level: "info", event: "llm-rank", ...r }));
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event: "llm-rank", message: err.message }));
       }
     }
   };

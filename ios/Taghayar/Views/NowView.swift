@@ -6,6 +6,7 @@ struct NowView: View {
     @State private var pulls = 0 // a light tap when a pull-to-refresh lands
     @State private var revealed = 0 // a light tap when the «قصة جديدة» pill is tapped
     @State private var section: String? // nil: every section
+    @State private var showToday = false
 
     var body: some View {
         @Bindable var model = model
@@ -61,6 +62,12 @@ struct NowView: View {
             .navigationTitle("يتحرك الآن")
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { StoryView(id: $0, handlesAlertOpen: true) }
+            .sheet(isPresented: $showToday) {
+                TodayBriefSheet(initialStories: Array((model.feed?.stories ?? []).prefix(6))) { storyId in
+                    showToday = false
+                    model.nowPath.append(storyId)
+                }
+            }
         }
     }
 
@@ -84,6 +91,10 @@ struct NowView: View {
 
     @ViewBuilder private var content: some View {
         if let feed = model.feed {
+            if feed.stories.count >= 2 {
+                TodayStripCard(count: min(6, feed.stories.count)) { showToday = true }
+                    .padding(.bottom, 18)
+            }
             HStack(alignment: .firstTextBaseline) {
                 Text("آخر التطورات").font(.plex(22, bold: true, relativeTo: .title3)).foregroundStyle(Theme.ink)
                 Spacer()
@@ -167,7 +178,17 @@ struct StoryCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
-            .padding(.bottom, 12)
+            .padding(.bottom, story.keyFact == nil ? 12 : 8)
+
+            if let keyFact = story.keyFact, !keyFact.isEmpty {
+                Text(keyFact)
+                    .font(.plex(12.5, bold: true, relativeTo: .caption))
+                    .foregroundStyle(Theme.dark)
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(Theme.updateBackground, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.rule))
+                    .padding(.bottom, 10)
+            }
 
             delta.padding(.bottom, 12)
 
@@ -204,16 +225,29 @@ struct StoryCard: View {
     @ViewBuilder private var delta: some View {
         let by = "في \(story.latest.source) / \(Words.ago(story.latest.at))"
         if developmentCount == 0 {
-            DeltaBox(label: "بداية القصة:", text: story.latest.line ?? story.latest.title, by: by)
+            if let brief = story.brief, !brief.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(brief)
+                        .font(.plex(15, relativeTo: .subheadline))
+                        .foregroundStyle(Theme.bodySecondary)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("بداية القصة \(by)")
+                        .font(.plex(13, relativeTo: .footnote))
+                        .foregroundStyle(Theme.muted)
+                }
+            } else {
+                DeltaBox(label: "بداية القصة:", text: story.latest.line ?? story.latest.title, by: by)
+            }
         } else if recentDevelopmentCount > 0 {
-            DeltaBox(label: "الجديد:", text: story.latest.line ?? story.latest.title, by: by)
+            DeltaBox(label: "الجديد:", text: story.latest.line ?? story.latest.title, by: by, badge: story.latest.changeLabel)
         } else if let n = story.repeatsSince, n > 0 {
             let since = Words.ago(story.lastDevelopmentAt).replacingOccurrences(of: "قبل ", with: "")
             DeltaBox(label: nil,
                      text: "لا جديد منذ \(since). وصلت \(Words.counted(n, ("نسخة واحدة", "نسختان", "نسخ", "نسخة"))) أخرى دون معلومة إضافية، فجمعناها هنا.",
                      by: "آخر تطور: \(story.latest.title)")
         } else {
-            DeltaBox(label: "آخر تطور:", text: story.latest.line ?? story.latest.title, by: by)
+            DeltaBox(label: "آخر تطور:", text: story.latest.line ?? story.latest.title, by: by, badge: story.latest.changeLabel)
         }
     }
 
@@ -398,5 +432,146 @@ private struct SectionChips: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Entry banner on «يتحرك الآن» that opens «خلاصة اليوم في دقيقة».
+private struct TodayStripCard: View {
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("خلاصة اليوم في دقيقة")
+                        .font(.plex(15.5, bold: true, relativeTo: .headline))
+                        .foregroundStyle(Theme.brand)
+                    Text("أبرز \(Words.stories(count)) الآن بلا تكرار")
+                        .font(.plex(13.5, relativeTo: .footnote))
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.brand)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 13)
+            .background(Theme.updateBackground, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.rule, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("يعرض أبرز قصص اليوم ملخّصة في دقيقة")
+    }
+}
+
+/// Distraction-free numbered executive briefing («خلاصة اليوم في دقيقة»).
+private struct TodayBriefSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let initialStories: [NowStory]
+    let onSelect: (String) -> Void
+
+    @State private var today: TodayResponse?
+
+    private var stories: [NowStory] { today?.stories ?? initialStories }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let label = today?.dateLabel {
+                            Text(label)
+                                .font(.plex(13.5, bold: true, relativeTo: .footnote))
+                                .foregroundStyle(Theme.brand)
+                        }
+                        Text("خلاصة اليوم في دقيقة")
+                            .font(.plex(26, bold: true, relativeTo: .title))
+                            .foregroundStyle(Theme.ink)
+                        Text(summarySubtitle)
+                            .font(.plex(14.5, relativeTo: .subheadline))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    .padding(.bottom, 6)
+
+                    ForEach(Array(stories.enumerated()), id: \.element.id) { index, story in
+                        Button { onSelect(story.id) } label: {
+                            CardBox {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(String(format: "%02d", index + 1))
+                                        .font(.plex(17, bold: true, relativeTo: .headline))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Theme.brand)
+                                    if let keyFact = story.keyFact, !keyFact.isEmpty {
+                                        Text(keyFact)
+                                            .font(.plex(12, bold: true, relativeTo: .caption))
+                                            .foregroundStyle(Theme.dark)
+                                            .padding(.horizontal, 7).padding(.vertical, 2)
+                                            .background(Theme.updateBackground, in: RoundedRectangle(cornerRadius: 6))
+                                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.rule))
+                                    }
+                                    Spacer(minLength: 0)
+                                    Text(Words.ago(story.latest.at))
+                                        .font(.plex(12, relativeTo: .caption))
+                                        .foregroundStyle(Theme.muted)
+                                }
+                                .padding(.bottom, 6)
+
+                                Text(story.title)
+                                    .font(.plex(18, bold: true, relativeTo: .headline))
+                                    .foregroundStyle(Theme.ink)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.bottom, 6)
+
+                                if let brief = story.brief, !brief.isEmpty {
+                                    Text(brief)
+                                        .font(.plex(14.5, relativeTo: .subheadline))
+                                        .foregroundStyle(Theme.bodySecondary)
+                                        .lineSpacing(3)
+                                        .multilineTextAlignment(.leading)
+                                        .padding(.bottom, 8)
+                                } else {
+                                    Text(story.latest.line ?? story.latest.title)
+                                        .font(.plex(14.5, relativeTo: .subheadline))
+                                        .foregroundStyle(Theme.bodySecondary)
+                                        .lineSpacing(3)
+                                        .multilineTextAlignment(.leading)
+                                        .padding(.bottom, 8)
+                                }
+
+                                let devs = max(0, story.developments - 1)
+                                Text(([story.latest.source] + (devs > 0 ? [Words.devs(devs)] : [])).joined(separator: " / "))
+                                    .font(.plex(12.5, relativeTo: .caption))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
+            }
+            .background(Theme.paper)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("إغلاق") { dismiss() }
+                        .font(.plex(15, bold: true))
+                }
+            }
+            .task {
+                if let fetched = try? await API.today(), !Task.isCancelled {
+                    today = fetched
+                }
+            }
+        }
+    }
+
+    private var summarySubtitle: String {
+        let count = stories.count
+        let readTime = count <= 3 ? "قراءة في أقل من دقيقة" : "قراءة في دقيقة واحدة"
+        return "\(Words.stories(count)) · \(readTime)"
     }
 }

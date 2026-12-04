@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectFeed } from "../lib/feed-selection.js";
+import { editorialAdjustment, selectFeed } from "../lib/feed-selection.js";
 
 const now = new Date("2026-12-04T10:00:00Z");
 function row(id, title, extra = {}) {
@@ -35,6 +35,23 @@ test("the main feed spaces useful briefs, caps its size and does not fill a quie
   assert.equal(selectFeed(all, now, 4).length, 4);
   assert.equal(selectFeed(all, now, 0).length, 0);
   assert.equal(selectFeed([leads[0], { ...leads[0], id: 22 }], now).length, 1);
+});
+
+test("a stored reader priority reorders leads and cannot admit an omitted story", () => {
+  assert.equal(editorialAdjustment(5), 6);
+  assert.equal(editorialAdjustment(1), -6);
+  assert.equal(editorialAdjustment(3), 0);
+  assert.equal(editorialAdjustment(null), 0);
+  const schools = "تعليق الدراسة الحضورية في مدارس الرياض بسبب السيول";
+  const volcano = "إجلاء السكان بعد ثوران بركان في جزيرة";
+  assert.equal(selectFeed([row(1, schools), row(2, volcano)], now)[0].id, 1);
+  const ranked = selectFeed([
+    row(1, schools, { editorial_priority: 1 }),
+    row(2, volcano, { editorial_priority: 5 }),
+    row(3, "جهة تحصل على شهادة بيئة عمل متميزة", { editorial_priority: 5, outlets: 4 }),
+  ], now);
+  assert.deepEqual(ranked.map((s) => s.id), [2, 1]);
+  assert.deepEqual(ranked.map((s) => s.selection.tier), ["lead", "lead"]);
 });
 
 test("a different event attached to an important opening cannot borrow its weight", () => {
