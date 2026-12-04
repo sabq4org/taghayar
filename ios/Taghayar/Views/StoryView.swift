@@ -143,7 +143,7 @@ struct StoryView: View {
                 Text("ما أضافته المصادر").font(.plex(22, bold: true, relativeTo: .title2)).foregroundStyle(Theme.ink)
                     .padding(.bottom, 12)
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("آخر ما ورد").font(.plex(13.5, bold: true, relativeTo: .footnote)).foregroundStyle(Theme.brand)
+                    Text("آخر ما ورد").font(.plex(13.5, bold: true, relativeTo: .footnote)).foregroundStyle(Theme.brandInk)
                     Text("\(Words.ago(card.latest.at)) / \(Words.clock(card.latest.at))")
                         .font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
                 }
@@ -208,7 +208,7 @@ struct StoryView: View {
                     HStack(alignment: .center, spacing: 8) {
                         Text("الخلاصة الآن")
                             .font(.plex(13.5, bold: true, relativeTo: .footnote))
-                            .foregroundStyle(Theme.brand)
+                            .foregroundStyle(Theme.brandInk)
                             .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 0)
                         if let keyFact = d.keyFact, !keyFact.isEmpty {
@@ -230,7 +230,7 @@ struct StoryView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(alignment: .leading) {
-                    Rectangle().fill(Theme.brand).frame(width: 4)
+                    Rectangle().fill(Theme.brandInk).frame(width: 4)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.rule))
@@ -298,7 +298,7 @@ private struct FollowHead: View {
                     }
                 }
                 .font(.plex(14, bold: true, relativeTo: .subheadline))
-                .foregroundStyle(Theme.brand)
+                .foregroundStyle(Theme.brandInk)
             }
         }
     }
@@ -449,8 +449,8 @@ private struct Timeline: View {
                     HStack(alignment: .top, spacing: 12) {
                         VStack(spacing: 0) {
                             Circle()
-                                .strokeBorder(entryKind == .latest ? Theme.brand : Theme.timelineDot, lineWidth: 2.5)
-                                .background(Circle().fill(entryKind == .latest ? Theme.brand : Theme.paper))
+                                .strokeBorder(entryKind == .latest ? Theme.brandInk : Theme.timelineDot, lineWidth: 2.5)
+                                .background(Circle().fill(entryKind == .latest ? Theme.brandInk : Theme.paper))
                                 .frame(width: 18, height: 18)
                             if !isLast {
                                 Rectangle().fill(Theme.timelineRule).frame(width: 2).frame(maxHeight: .infinity)
@@ -537,7 +537,7 @@ private struct EventView: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             switch kind {
             case .latest:
-                Text("آخر ما ورد").font(.plex(13.5, bold: true, relativeTo: .footnote)).foregroundStyle(Theme.brand)
+                Text("آخر ما ورد").font(.plex(13.5, bold: true, relativeTo: .footnote)).foregroundStyle(Theme.brandInk)
                 if let label = dev.changeLabel, !label.isEmpty {
                     Text(label)
                         .font(.plex(11.5, bold: true, relativeTo: .caption2))
@@ -580,7 +580,7 @@ private struct EventView: View {
     /// Source name, the source's own headline, then ↗; the whole line opens the source.
     @ViewBuilder private var sourceLine: some View {
         let repeated = dev.title == storyTitle || dev.title == mainText
-        let label = Text(dev.source).font(.plex(13.5, bold: true, relativeTo: .footnote)).foregroundColor(Theme.brand)
+        let label = Text(dev.source).font(.plex(13.5, bold: true, relativeTo: .footnote)).foregroundColor(Theme.brandInk)
             + Text(" \(repeated ? "اقرأ لدى المصدر" : dev.title) ↗")
                 .font(.plex(13.5, relativeTo: .footnote)).foregroundColor(Theme.muted)
         if let s = dev.url, let url = URL(string: s) {
@@ -647,7 +647,7 @@ private struct StoryFooter: View {
                 .font(.plex(13.5, relativeTo: .footnote)).foregroundStyle(Theme.muted).lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
             if sent {
-                Text("شكرًا، وصلنا بلاغك.").font(.plex(15, bold: true)).foregroundStyle(Theme.brand)
+                Text("شكرًا، وصلنا بلاغك.").font(.plex(15, bold: true)).foregroundStyle(Theme.brandInk)
             } else {
                 Button {
                     guard !sending else { return }

@@ -37,7 +37,7 @@ struct Meta: View {
 
     var body: some View {
         let joined = parts.joined(separator: " · ")
-        (Text(joined) + Text(highlight.map { " · \($0)" } ?? "").foregroundColor(Theme.brand).bold())
+        (Text(joined) + Text(highlight.map { " · \($0)" } ?? "").foregroundColor(Theme.brandInk).bold())
             .font(.plex(12, relativeTo: .caption))
             .foregroundStyle(Theme.muted)
     }

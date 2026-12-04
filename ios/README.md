@@ -53,4 +53,4 @@ xcrun simctl push booted com.taghayar.app /tmp/alert.apns
 - الفريق `CBU7MJEC5R`، والمعرّفان `com.taghayar.app` و`com.taghayar.app.notify`، وApp Group `group.com.taghayar.app`. التوقيع تلقائي.
 - مفتاح APNs بصيغة `.p8` في متغيرات الخادم (`APNS_KEY_ID` و`APNS_TEAM_ID` و`APNS_BUNDLE_ID` و`APNS_KEY`)، وتطبيق `db/schema_apns.sql`. التفاصيل في قسم «تطبيق الآيفون» في README الرئيسي.
 - قيمة `sandbox` التي يرسلها التطبيق تحددها شهادة التوقيع المضمّنة، لا نوع البناء: على المحاكي وبشهادة التطوير `true`، وفي TestFlight والمتجر `false`.
-- إصدار نسخة TestFlight (رقم البناء، والبناء، والرفع) خطوة بخطوة في `docs/OPERATIONS.md`. آخر بناء مرفوع: 9.
+- إصدار نسخة TestFlight (رقم البناء، والبناء، والرفع) خطوة بخطوة في `docs/OPERATIONS.md`. آخر بناء مرفوع: 10.

@@ -38,6 +38,7 @@ const STATIC = new Map([
   ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
   ["/static/feed.css", ["public/feed.css", "text/css; charset=utf-8"]],
   ["/static/app.js", ["public/app.js", "text/javascript; charset=utf-8"]],
+  ["/static/theme.js", ["public/theme.js", "text/javascript; charset=utf-8"]],
   ["/static/favicon.svg", ["public/favicon.svg", "image/svg+xml"]],
   ["/static/spending.css", ["public/spending.css", "text/css; charset=utf-8"]],
   ["/static/icon-192.png", ["public/icon-192.png", "image/png"]],

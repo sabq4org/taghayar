@@ -15,7 +15,7 @@ struct TaghayarApp: App {
             RootView()
                 .environment(delegate.model)
                 .arabic()
-                .tint(Theme.brand)
+                .tint(Theme.brandInk)
                 .onChange(of: phase, initial: true) { _, p in
                     if p == .background {
                         needsVisitStart = true

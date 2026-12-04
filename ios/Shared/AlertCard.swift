@@ -44,7 +44,7 @@ struct AlertCard: View {
 
                 Image(systemName: "arrow.down")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Theme.brand)
+                    .foregroundStyle(Theme.brandInk)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
                     .accessibilityHidden(true)
@@ -60,7 +60,7 @@ struct AlertCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(readUpTo == nil ? "الجديد" : "منذ قراءتك · \(Words.devs(new.count))")
                         .font(.plex(11.5, bold: true, relativeTo: .caption2))
-                        .foregroundStyle(Theme.brand)
+                        .foregroundStyle(Theme.brandInk)
                     ForEach(Array(new.prefix(3).enumerated()), id: \.element.id) { i, d in
                         if i > 0 { Divider().overlay(Theme.rule) }
                         VStack(alignment: .leading, spacing: 2) {
@@ -81,7 +81,7 @@ struct AlertCard: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.rule))
                 .overlay(alignment: .leading) {
                     UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12)
-                        .fill(Theme.brand).frame(width: 3)
+                        .fill(Theme.brandInk).frame(width: 3)
                 }
             }
 

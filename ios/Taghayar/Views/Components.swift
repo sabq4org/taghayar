@@ -20,7 +20,7 @@ struct BrandMark: View {
             p.closeSubpath()
             ctx.fill(p, with: .color(Theme.brand))
             ctx.clip(to: p)
-            ctx.fill(Path(CGRect(x: sz.width * 0.71, y: 0, width: sz.width * 0.29, height: sz.height * 0.40)), with: .color(Theme.accent))
+            ctx.fill(Path(CGRect(x: sz.width * 0.71, y: 0, width: sz.width * 0.29, height: sz.height * 0.40)), with: .color(Theme.markCut))
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -32,7 +32,7 @@ struct BrandBar: View {
     var body: some View {
         HStack(spacing: 5) {
             BrandMark(size: 37)
-            (Text("وش تغيّر") + Text("؟").foregroundColor(Theme.brand))
+            (Text("وش تغيّر") + Text("؟").foregroundColor(Theme.brandInk))
                 .font(.plex(34, bold: true, relativeTo: .largeTitle))
                 .foregroundStyle(Theme.ink)
             Spacer()

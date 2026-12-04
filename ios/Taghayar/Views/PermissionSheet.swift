@@ -25,7 +25,7 @@ struct PermissionSheet: View {
                 .padding(.bottom, 18)
                 PrimaryButton(title: "اسمح بالتنبيهات") { Task { await model.requestAlerts() } }
                 Button { model.declineAlerts() } label: {
-                    Text("ليس الآن").font(.plex(16, bold: true)).foregroundStyle(Theme.brand)
+                    Text("ليس الآن").font(.plex(16, bold: true)).foregroundStyle(Theme.brandInk)
                         .frame(maxWidth: .infinity).padding(.vertical, 10)
                 }
                 .buttonStyle(.plain)
@@ -38,7 +38,7 @@ struct PermissionSheet: View {
 
     private func rule(_ icon: String, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).foregroundStyle(Theme.brand).font(.system(size: 18)).frame(width: 22).padding(.top, 2)
+            Image(systemName: icon).foregroundStyle(Theme.brandInk).font(.system(size: 18)).frame(width: 22).padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.plex(14.5, bold: true))
                 Text(detail).font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
