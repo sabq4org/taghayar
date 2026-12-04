@@ -77,3 +77,14 @@ test("an earlier lead does not carry a story over a latest report about another 
   ] });
   assert.equal(selectFeed([mix], now).length, 0);
 });
+
+test("the selected stories are shown newest development first, whatever their importance", () => {
+  const older = new Date(now.getTime() - 3 * 3600e3);
+  const fresh = new Date(now.getTime() - 30 * 60e3);
+  // The Saudi rule scores higher (local) but moved three hours ago; the other moved 30 minutes ago.
+  const rule = row(61, "مجلس الوزراء يقر قانون حماية البيانات في المملكة", { latest_at: older });
+  const quake = row(62, "إجلاء السكان بعد ثوران بركان في جزيرة", { latest_at: fresh });
+  const feed = selectFeed([rule, quake], now);
+  assert.deepEqual(feed.map((s) => s.id), [62, 61]);
+  assert.ok(feed[1].selection.score > feed[0].selection.score, "importance still scored the rule higher");
+});
