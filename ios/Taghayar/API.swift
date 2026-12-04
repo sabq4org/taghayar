@@ -19,7 +19,10 @@ struct API {
     private static func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
         var comps = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { comps.queryItems = query }
-        let (data, response) = try await session.data(from: comps.url!)
+        let url = comps.url!
+        // Unstructured on purpose: SwiftUI cancels a pull-to-refresh task as soon as the list it
+        // belongs to redraws, and a cancelled URLSession request would end the refresh empty.
+        let (data, response) = try await Task { try await session.data(from: url) }.value
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else { throw Failure.status(code) }
         return try ISODate.decoder.decode(T.self, from: data)
