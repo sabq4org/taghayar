@@ -47,9 +47,11 @@ test("llm: the caller asks Claude for structured output with fallbacks, and read
 // A pool that answers enrichDue's queries from fixtures and records the inserts.
 function fakePool({ devs = [], earlier = [], stories = [] }) {
   const inserts = [];
-  return {
+  const pool = {
     inserts,
+    connect: async () => ({ query: pool.query, release: () => {} }),
     query: async (sql, args) => {
+      if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return inserts.push([sql]), { rows: [] };
       if (sql.includes("INSERT INTO article_lines")) return inserts.push(["line", ...args]), { rows: [] };
       if (sql.includes("INSERT INTO story_sections")) return inserts.push(["section", ...args]), { rows: [] };
       if (sql.includes("SET is_development = false")) return inserts.push(["demote", ...args]), { rows: [] };
@@ -60,6 +62,7 @@ function fakePool({ devs = [], earlier = [], stories = [] }) {
       throw new Error(`unexpected query: ${sql.slice(0, 60)}`);
     },
   };
+  return pool;
 }
 
 test("llm: one pass stores lines and sections, keeps unusable lines as empty, skips failures", async () => {
@@ -84,9 +87,11 @@ test("llm: one pass stores lines and sections, keeps unusable lines as empty, sk
   assert.deepEqual(r, { lines: 2, sections: 1, failed: 2, demoted: 1 });
   assert.deepEqual(pool.inserts, [
     ["line", 1, "موعد جديد", true, "claude-opus-5-5"],
+    ["BEGIN"],
     ["line", 2, null, false, "claude-opus-5-5"],
     ["demote", 2],
     ["story", 9],
+    ["COMMIT"],
     ["section", 9, "economy", "claude-opus-5-5"],
   ]);
   assert.ok(prompts[0].indexOf("older") < prompts[0].indexOf("newer"), "earlier developments are shown oldest first");
