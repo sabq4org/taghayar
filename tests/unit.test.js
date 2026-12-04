@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { decodeEntities, plainText, normalize, tokens } from "../lib/text.js";
 import { parseFeed, safeUrl, parseSpaNews, isSpaFeed } from "../lib/feeds.js";
 import { assign, isDevelopment } from "../lib/cluster.js";
-import { esc, counted, outletsText, developmentsOf, storyPage, movingPage, followingPage, messagePage, sitemapXml, jsonLd, ago } from "../lib/views.js";
+import { esc, counted, outletsText, developmentsOf, storyPage, movingPage, archivePage, followingPage, messagePage, sitemapXml, rssXml, jsonLd, ago } from "../lib/views.js";
 
 test("entities and tags are reduced to plain text", () => {
   assert.equal(decodeEntities("&quot;أ&quot; &#1576; &#x062A; &amp;"), '"أ" ب ت &');
@@ -147,15 +147,21 @@ test("pages escape feed text and drop unsafe links", () => {
 
 test("search engines list only stories several outlets covered", () => {
   const now = new Date("2026-12-03T12:00:00Z");
-  const art = (id, source_id) => ({ id, title: `خبر ${id}`, summary: "", url: "https://example.com/a", published_at: now, fetched_at: now, is_development: id === 1, source_id, source_name: source_id });
+  const art = (id, source_id) => ({ id, title: `خبر ${id}`, summary: `ملخص ${id}`, url: "https://example.com/a", published_at: now, fetched_at: now, is_development: id === 1, source_id, source_name: source_id });
   const page = (articles) => storyPage({ story: { id: 9, title: "قصة" }, articles, outlets: 12, now, baseUrl: "https://taghayar.com" });
   const single = page([art(1, "a"), art(2, "a")]);
   assert.ok(single.includes('<meta name="robots" content="noindex">'), "one outlet: noindex");
   const shared = page([art(1, "a"), art(2, "b")]);
-  assert.ok(!shared.includes('name="robots"'), "two outlets: indexable");
+  assert.ok(shared.includes('<meta name="robots" content="max-image-preview:large">'), "two outlets: indexable with large image preview");
+  assert.ok(!shared.includes('content="noindex"'));
   assert.ok(shared.includes('<link rel="canonical" href="https://taghayar.com/story/9">'));
+  assert.ok(shared.includes('<meta property="og:type" content="article">'));
   assert.ok(shared.includes('<meta property="og:url" content="https://taghayar.com/story/9">'));
-  assert.ok(shared.includes('<meta property="og:image" content="https://taghayar.com/static/icon-512.png">'));
+  assert.ok(shared.includes('<meta property="og:image" content="https://taghayar.com/static/og-card.png">'));
+  assert.ok(shared.includes('<meta name="twitter:card" content="summary_large_image">'));
+  const ldBlocks = [...shared.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map((m) => JSON.parse(m[1]));
+  assert.equal(ldBlocks.find((b) => b["@type"] === "NewsArticle")?.headline, "قصة");
+  assert.equal(ldBlocks.find((b) => b["@type"] === "BreadcrumbList")?.itemListElement.length, 2);
   assert.ok(followingPage({ outlets: 3, baseUrl: "https://taghayar.com" }).includes('content="noindex"'), "personal page");
   assert.ok(messagePage({ title: "لم نجد هذه الصفحة", text: "x" }).includes('content="noindex"'), "error page");
 });
@@ -167,17 +173,51 @@ test("structured data stays valid JSON and cannot close its script block", () =>
   assert.ok(!out.includes("<"));
   assert.equal(JSON.parse(out).name, evil);
   const now = new Date("2026-12-03T12:00:00Z");
-  const home = movingPage({ stories: [], outlets: 12, now, baseUrl: "https://taghayar.com" });
+  const home = movingPage({ stories: [], outlets: 12, now, baseUrl: "https://taghayar.com/" });
+  assert.ok(home.includes('<link rel="canonical" href="https://taghayar.com/">'), "trailing slash on baseUrl normalized");
+  assert.ok(home.includes('<link rel="alternate" type="application/rss+xml"'));
   const block = home.match(/<script type="application\/ld\+json">(.*?)<\/script>/s);
   assert.ok(block, "home page carries WebSite data");
   assert.equal(JSON.parse(block[1])["@type"], "WebSite");
 });
 
-test("the sitemap escapes its URLs and writes day-precision lastmod", () => {
-  const xml = sitemapXml([{ loc: "https://taghayar.com/" }, { loc: "https://taghayar.com/story/1?a=1&b=2", lastmod: "2026-12-03T23:30:00Z" }]);
+test("the sitemap escapes its URLs and preserves full ISO timestamps and date-only strings", () => {
+  const xml = sitemapXml([
+    { loc: "https://taghayar.com/" },
+    { loc: "https://taghayar.com/spending", lastmod: "2026-11-28" },
+    { loc: "https://taghayar.com/story/1?a=1&b=2", lastmod: "2026-12-03T23:30:00Z" },
+  ]);
   assert.ok(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
-  assert.ok(xml.includes("<loc>https://taghayar.com/story/1?a=1&amp;b=2</loc><lastmod>2026-12-03</lastmod>"));
+  assert.ok(xml.includes("<loc>https://taghayar.com/spending</loc><lastmod>2026-11-28</lastmod>"));
+  assert.ok(xml.includes("<loc>https://taghayar.com/story/1?a=1&amp;b=2</loc><lastmod>2026-12-03T23:30:00.000Z</lastmod>"));
   assert.ok(xml.includes("<url><loc>https://taghayar.com/</loc></url>"));
+});
+
+test("archive page and RSS feed render valid pagination, metadata and XML", () => {
+  const now = new Date("2026-12-03T12:00:00Z");
+  const stories = [
+    {
+      id: 42,
+      title: "خبر مهم & عاجل",
+      created_at: now,
+      outlets: 3,
+      developments: 2,
+      latest_title: "تطور جديد",
+      latest_summary: "تفاصيل إضافية عن الخبر.",
+      latest_source: "واس",
+      latest_at: now,
+    },
+  ];
+  const p2 = archivePage({ stories, page: 2, totalPages: 3, total: 75, outlets: 10, now, baseUrl: "https://taghayar.com" });
+  assert.ok(p2.includes('<link rel="canonical" href="https://taghayar.com/archive?page=2">'));
+  assert.ok(p2.includes('<link rel="prev" href="https://taghayar.com/archive">'));
+  assert.ok(p2.includes('<link rel="next" href="https://taghayar.com/archive?page=3">'));
+  assert.ok(p2.includes('href="/story/42"'));
+  const rss = rssXml({ stories, baseUrl: "https://taghayar.com", now });
+  assert.ok(rss.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+  assert.ok(rss.includes("<title>خبر مهم &amp; عاجل</title>"));
+  assert.ok(rss.includes("<link>https://taghayar.com/story/42</link>"));
+  assert.ok(rss.includes('href="https://taghayar.com/rss.xml" rel="self"'));
 });
 
 test("without a database the server keeps serving the static demo and survives odd paths", async () => {
@@ -190,7 +230,38 @@ test("without a database the server keeps serving the static demo and survives o
   try {
     const home = await fetch(`${base}/`);
     assert.equal(home.status, 200);
+    assert.equal(home.headers.get("x-robots-tag"), "noindex, nofollow");
+    const etag = home.headers.get("etag");
+    assert.ok(etag, "200 response carries an ETag");
     assert.ok((await home.text()).includes('<script src="data.js"'));
+    // Conditional request with matching ETag returns 304 Not Modified.
+    const notMod = await fetch(`${base}/`, { headers: { "if-none-match": etag } });
+    assert.equal(notMod.status, 304);
+    // Sitemap and RSS return 503 with Retry-After when DB is unavailable.
+    const sm = await fetch(`${base}/sitemap.xml`);
+    assert.equal(sm.status, 503);
+    assert.equal(sm.headers.get("retry-after"), "60");
+    assert.equal((await fetch(`${base}/rss.xml`)).status, 503);
+    // Trailing slashes redirect 301 to the canonical path.
+    const redir = await fetch(`${base}/spending/?x=1`, { redirect: "manual" });
+    assert.equal(redir.status, 301);
+    assert.equal(redir.headers.get("location"), "/spending?x=1");
+    // Versioned static assets get immutable caching and WOFF2 / OG card are served.
+    const fontRes = await fetch(`${base}/assets/plex-regular.woff2?v=abc`);
+    assert.equal(fontRes.status, 200);
+    assert.equal(fontRes.headers.get("content-type"), "font/woff2");
+    assert.equal(fontRes.headers.get("cache-control"), "public, max-age=31536000, immutable");
+    assert.equal((await fetch(`${base}/static/og-card.png`)).status, 200);
+    // Compression works for compressible assets >= 1 KB.
+    const cssRes = await new Promise((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port, path: "/styles.css", headers: { "accept-encoding": "gzip" } }, (res) => {
+        res.resume();
+        resolve(res);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    assert.equal(cssRes.headers["content-encoding"], "gzip");
     assert.equal((await fetch(`${base}/data.js`)).status, 200);
     assert.equal((await fetch(`${base}/story/1`)).status, 404);
     // A raw "//" request line once threw outside the error handler and killed the process.
@@ -201,7 +272,9 @@ test("without a database the server keeps serving the static demo and survives o
     });
     assert.ok(raw >= 400);
     assert.equal((await fetch(`${base}/healthz`)).status, 200, "still alive");
-    assert.match(await (await fetch(`${base}/robots.txt`)).text(), /^Sitemap: https:\/\/taghayar\.com\/sitemap\.xml$/m);
+    const robotsTxt = await (await fetch(`${base}/robots.txt`)).text();
+    assert.match(robotsTxt, /^Sitemap: https:\/\/taghayar\.com\/sitemap\.xml$/m);
+    assert.match(robotsTxt, /^Disallow: \/healthz$/m);
   } finally {
     server.close();
   }

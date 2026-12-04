@@ -675,3 +675,24 @@ details.dup ul {
     align-items: center;
   }
 }
+.feed-more {
+  margin-top: 22px;
+  display: flex;
+  justify-content: center;
+}
+.pager {
+  margin-top: 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.pager-info {
+  color: var(--muted);
+  font-size: 14px;
+}
+.footer-links {
+  display: flex;
+  gap: 16px;
+  font-size: 14px;
+}

@@ -9,12 +9,13 @@
 // serving the original static demo, so deploying this never takes the site down.
 import http from "node:http";
 import { createHash } from "node:crypto";
+import { brotliCompressSync, gzipSync, constants as zlibConstants } from "node:zlib";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { createPool, movingNow, storyWithArticles, developmentsFor, addReport, sourceCount, upsertSources, indexableStories } from "./lib/db.js";
+import { createPool, movingNow, storyWithArticles, developmentsFor, addReport, sourceCount, upsertSources, indexableStories, archiveStories } from "./lib/db.js";
 import { collectOnce } from "./lib/collector.js";
-import { movingPage, storyPage, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey, sitemapXml, STORY_MIN_OUTLETS } from "./lib/views.js";
+import { movingPage, storyPage, archivePage, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey, sitemapXml, rssXml, STORY_MIN_OUTLETS } from "./lib/views.js";
 import { posTablesReady, loadSpending } from "./lib/pos-db.js";
 import { spendingPage, cityPage, cityKeys } from "./lib/pos-views.js";
 import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
@@ -30,7 +31,10 @@ const STATIC = new Map([
   ["/static/icon-192.png", ["public/icon-192.png", "image/png"]],
   ["/static/icon-512.png", ["public/icon-512.png", "image/png"]],
   ["/static/apple-touch-icon.png", ["public/apple-touch-icon.png", "image/png"]],
+  ["/static/og-card.png", ["public/og-card.png", "image/png"]],
   ["/manifest.webmanifest", ["public/manifest.webmanifest", "application/manifest+json; charset=utf-8"]],
+  ["/assets/plex-regular.woff2", ["assets/plex-regular.woff2", "font/woff2"]],
+  ["/assets/plex-bold.woff2", ["assets/plex-bold.woff2", "font/woff2"]],
   ["/assets/plex-regular.ttf", ["assets/plex-regular.ttf", "font/ttf"]],
   ["/assets/plex-bold.ttf", ["assets/plex-bold.ttf", "font/ttf"]],
 ]);
@@ -58,9 +62,44 @@ const SECURITY_HEADERS = {
   "referrer-policy": "strict-origin-when-cross-origin",
 };
 
+const COMPRESSIBLE = /^(text\/|application\/(xml|rss\+xml|json|manifest\+json)|image\/svg\+xml)/i;
+
+function etagMatches(header, etag) {
+  if (!header) return false;
+  const bare = etag.replace(/^W\//, "");
+  return String(header)
+    .split(",")
+    .some((tag) => tag.trim() === "*" || tag.trim().replace(/^W\//, "") === bare);
+}
+
 function send(res, status, body, type = "text/html; charset=utf-8", extra = {}) {
-  res.writeHead(status, { "content-type": type, ...SECURITY_HEADERS, ...extra });
-  res.end(res.req.method === "HEAD" ? undefined : body);
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(body ?? "");
+  const headers = { "content-type": type, ...SECURITY_HEADERS, ...extra };
+  const isRead = res.req.method === "GET" || res.req.method === "HEAD";
+  if (isRead && status === 200 && buf.length > 0 && !headers.etag) {
+    const etag = `W/"${createHash("sha256").update(buf).digest("hex").slice(0, 16)}"`;
+    headers.etag = etag;
+    if (etagMatches(res.req.headers["if-none-match"], etag)) {
+      delete headers["content-type"];
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+  }
+  let payload = buf;
+  if (buf.length >= 1024 && COMPRESSIBLE.test(type) && !headers["content-encoding"]) {
+    const ae = String(res.req.headers["accept-encoding"] || "");
+    headers.vary = headers.vary ? `${headers.vary}, accept-encoding` : "accept-encoding";
+    if (/\bbr\b/i.test(ae)) {
+      payload = brotliCompressSync(buf, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } });
+      headers["content-encoding"] = "br";
+    } else if (/\bgzip\b/i.test(ae)) {
+      payload = gzipSync(buf, { level: 6 });
+      headers["content-encoding"] = "gzip";
+    }
+  }
+  res.writeHead(status, headers);
+  res.end(res.req.method === "HEAD" ? undefined : payload);
 }
 
 // Small per-IP limit for the write endpoint.
@@ -115,6 +154,7 @@ export function clientIp(req) {
 
 // `db` may be a pool or a function returning the pool once the schema is ready.
 export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false }) {
+  const origin = String(baseUrl || "https://taghayar.com").replace(/\/+$/, "");
   const allowReport = rateLimiter(10, 60_000);
   const allowPush = rateLimiter(60, 60_000);
   const pushOn = typeof push === "function" ? push : () => push;
@@ -124,19 +164,35 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
   let sitemapCache = null;
   const sitemap = async (db, now) => {
     if (sitemapCache && now - sitemapCache.at < 600_000) return sitemapCache.xml;
-    const urls = [{ loc: `${baseUrl}/` }];
+    const stories = await indexableStories(db, now, STORY_MIN_OUTLETS);
+    const latestStoryAt = stories[0]?.updated_at;
+    const urls = [
+      { loc: `${origin}/`, ...(latestStoryAt ? { lastmod: latestStoryAt } : {}) },
+      { loc: `${origin}/archive`, ...(latestStoryAt ? { lastmod: latestStoryAt } : {}) },
+    ];
     if (spendingOn()) {
       const data = await loadSpending(db);
       if (data) {
-        urls.push({ loc: `${baseUrl}/spending` });
-        for (const key of cityKeys(data.ds)) urls.push({ loc: `${baseUrl}/spending/city/${key}` });
+        const lastWeekEnd = data.ds.weeks?.at(-1)?.end;
+        urls.push({ loc: `${origin}/spending`, ...(lastWeekEnd ? { lastmod: lastWeekEnd } : {}) });
+        for (const key of cityKeys(data.ds)) {
+          urls.push({ loc: `${origin}/spending/city/${key}`, ...(lastWeekEnd ? { lastmod: lastWeekEnd } : {}) });
+        }
       }
     }
-    for (const s of await indexableStories(db, now, STORY_MIN_OUTLETS)) {
-      urls.push({ loc: `${baseUrl}/story/${s.id}`, lastmod: s.updated_at });
+    for (const s of stories) {
+      urls.push({ loc: `${origin}/story/${s.id}`, lastmod: s.updated_at });
     }
     const xml = sitemapXml(urls);
     sitemapCache = { at: now, xml };
+    return xml;
+  };
+  let rssCache = null;
+  const rss = async (db, now) => {
+    if (rssCache && now - rssCache.at < 300_000) return rssCache.xml;
+    const { stories } = await archiveStories(db, now, STORY_MIN_OUTLETS, { page: 1, pageSize: 30 });
+    const xml = rssXml({ stories, baseUrl: origin, now });
+    rssCache = { at: now, xml };
     return xml;
   };
 
@@ -146,11 +202,16 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       const url = new URL(req.url, "http://local");
       p = url.pathname;
       const isRead = req.method === "GET" || req.method === "HEAD";
+      if (isRead && p.length > 1 && p.endsWith("/")) {
+        const clean = p.replace(/\/+$/, "") || "/";
+        return send(res, 301, "", "text/plain; charset=utf-8", { location: `${clean}${url.search}` });
+      }
       const db = getDb();
       if (isRead && STATIC.has(p)) {
         const [file, type] = STATIC.get(p);
         const body = await readFile(path.join(ROOT, file));
-        return send(res, 200, body, type, { "cache-control": "public, max-age=3600" });
+        const cacheControl = url.searchParams.has("v") ? "public, max-age=31536000, immutable" : "public, max-age=3600";
+        return send(res, 200, body, type, { "cache-control": cacheControl });
       }
       if (isRead && p === "/sw.js") {
         const body = await readFile(path.join(ROOT, WORKER[0]));
@@ -158,12 +219,15 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       }
       if (isRead && p === "/healthz") return send(res, 200, "ok", "text/plain; charset=utf-8");
       if (isRead && p === "/robots.txt") {
-        return send(res, 200, `User-agent: *\nDisallow: /api/\nSitemap: ${baseUrl}/sitemap.xml\n`, "text/plain; charset=utf-8");
+        return send(res, 200, `User-agent: *\nDisallow: /api/\nDisallow: /healthz\nSitemap: ${origin}/sitemap.xml\n`, "text/plain; charset=utf-8");
       }
       if (!db) {
+        if (isRead && (p === "/sitemap.xml" || p === "/rss.xml")) {
+          return send(res, 503, "", "text/plain; charset=utf-8", { "retry-after": "60", "cache-control": "no-store" });
+        }
         if (isRead && DEMO.has(p)) {
           const [file, type] = DEMO.get(p);
-          return send(res, 200, await readFile(path.join(ROOT, file)), type, { "cache-control": "no-cache" });
+          return send(res, 200, await readFile(path.join(ROOT, file)), type, { "cache-control": "no-cache", "x-robots-tag": "noindex, nofollow" });
         }
         return send(res, 404, messagePage({ title: "لم نجد هذه الصفحة", text: "قد يكون الرابط غير صحيح." }));
       }
@@ -171,13 +235,36 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
 
       if (isRead && p === "/") {
         const [stories, outlets] = await Promise.all([movingNow(db, now), sourceCount(db)]);
-        return send(res, 200, movingPage({ stories, outlets, now, baseUrl }), undefined, { "cache-control": "no-cache" });
+        return send(res, 200, movingPage({ stories, outlets, now, baseUrl: origin }), undefined, { "cache-control": "no-cache" });
+      }
+      if (isRead && p === "/archive") {
+        const pageParam = url.searchParams.get("page");
+        if (pageParam === "1") {
+          return send(res, 301, "", "text/plain; charset=utf-8", { location: "/archive" });
+        }
+        if (pageParam !== null && !/^[1-9]\d{0,4}$/.test(pageParam)) {
+          return send(res, 404, messagePage({ title: "لم نجد هذه الصفحة", text: "قد يكون الرابط غير صحيح.", outlets: await sourceCount(db) }));
+        }
+        const page = pageParam ? Number(pageParam) : 1;
+        const pageSize = 30;
+        const [{ stories, total }, outlets] = await Promise.all([
+          archiveStories(db, now, STORY_MIN_OUTLETS, { page, pageSize }),
+          sourceCount(db),
+        ]);
+        const totalPages = Math.max(1, Math.ceil(total / pageSize));
+        if (page > totalPages) {
+          return send(res, 404, messagePage({ title: "لم نجد هذه الصفحة", text: "قد يكون الرابط غير صحيح.", outlets }));
+        }
+        return send(res, 200, archivePage({ stories, page, totalPages, total, outlets, now, baseUrl: origin }), undefined, { "cache-control": "no-cache" });
       }
       if (isRead && p === "/following") {
-        return send(res, 200, followingPage({ outlets: await sourceCount(db), baseUrl }));
+        return send(res, 200, followingPage({ outlets: await sourceCount(db), baseUrl: origin }), undefined, { "cache-control": "no-cache" });
       }
       if (isRead && p === "/sitemap.xml") {
         return send(res, 200, await sitemap(db, now), "application/xml; charset=utf-8", { "cache-control": "public, max-age=600" });
+      }
+      if (isRead && p === "/rss.xml") {
+        return send(res, 200, await rss(db, now), "application/rss+xml; charset=utf-8", { "cache-control": "public, max-age=300" });
       }
       if (isRead && spendingOn() && (p === "/spending" || p.startsWith("/spending/city/"))) {
         const [data, outlets] = await Promise.all([loadSpending(db), sourceCount(db)]);
@@ -185,10 +272,10 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
           return send(res, 503, messagePage({ title: "نبض الإنفاق", text: "لم تصل بيانات البنك المركزي بعد.", outlets }));
         }
         if (p === "/spending") {
-          return send(res, 200, spendingPage({ ...data, outlets, baseUrl }), undefined, { "cache-control": "no-cache" });
+          return send(res, 200, spendingPage({ ...data, outlets, baseUrl: origin }), undefined, { "cache-control": "no-cache" });
         }
         const key = p.slice("/spending/city/".length);
-        const html = /^[a-z0-9-]{1,60}$/.test(key) ? cityPage({ ds: data.ds, key, outlets, baseUrl }) : null;
+        const html = /^[a-z0-9-]{1,60}$/.test(key) ? cityPage({ ds: data.ds, key, outlets, baseUrl: origin }) : null;
         if (!html) return send(res, 404, messagePage({ title: "لم نجد هذه المدينة", text: "قد يكون الرابط غير صحيح.", outlets }));
         return send(res, 200, html, undefined, { "cache-control": "no-cache" });
       }
@@ -198,7 +285,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         if (!found || !found.articles.length) {
           return send(res, 404, messagePage({ title: "لم نجد هذه القصة", text: "قد يكون الرابط غير صحيح.", outlets }));
         }
-        return send(res, 200, storyPage({ ...found, outlets, now, baseUrl }), undefined, { "cache-control": "no-cache" });
+        return send(res, 200, storyPage({ ...found, outlets, now, baseUrl: origin }), undefined, { "cache-control": "no-cache" });
       }
       if (isRead && p === "/api/stories") {
         const ids = (url.searchParams.get("ids") || "")
