@@ -263,3 +263,36 @@ test("a quake headline that reports no harm is still a weak quake", () => {
   assert.equal(assess("زلزال بقوة 5.6 يضرب إندونيسيا وتحذير من تسونامي").tier, "lead");
   assert.equal(assess("زلزال بقوة 5.2 يضرب إيران ويخلف أضرارا في المباني").tier, "lead");
 });
+
+test("a Saudi law or regulation that was enacted or amended is a lead", () => {
+  const assess = (title, summary = "", extra = {}) => assessStory(story(title, summary, extra), now);
+  // Three real headlines from one afternoon; none names a service the older lists know.
+  const amended = assess("تعديل نظام المحاماة بتحديد أعمال المكاتب الأجنبية بالمملكة",
+    "قرر مجلس الوزراء تعديل نظام المحاماة في المملكة.", { latest_source_id: "akhbaar24" });
+  assert.equal(amended.tier, "lead");
+  assert.match(amended.reason, /نظام أو لائحة/);
+  // Publication in the official gazette places the story in the Kingdom and attributes it.
+  const published = assess("اللائحة الجديدة للمشتريات الحكومية: لا ترسية لجهة متأخرة في صرف مستحقات المتعاقدين",
+    "نشرت جريدة «أم القرى» اللائحة التنفيذية لنظام المنافسات والمشتريات الحكومية الجديد.");
+  assert.equal(published.tier, "lead");
+  assert.equal(published.score, amended.score);
+  assert.equal(assess("مرجعية موحدة للمناهج.. تنظيم جديد يمنح «المركز الوطني» ترخيص مناهج المدارس الأهلية",
+    "نشرت صحيفة «أم القرى» تنظيم المركز الوطني للمناهج.", { latest_source_id: "ajel" }).tier, "lead");
+  assert.equal(assess("«البلديات» تعتمد اشتراطات محال بيع التبغ في المملكة",
+    "اعتمدت وزارة البلديات والإسكان الاشتراطات.").tier, "lead");
+});
+
+test("a system, a draft, an event and a foreign regime are not Saudi regulations", () => {
+  const assess = (title, summary = "", extra = {}) => assessStory(story(title, summary, { latest_source_id: "spa", outlets: 2, ...extra }), now);
+  for (const title of [
+    "السعودية تعتمد نظام ذكاء اصطناعي جديد في مطارات المملكة",
+    "إطلاق نظام إلكتروني جديد لحجز المواعيد في المملكة",
+    "طرح مشروع نظام الشركات المهنية لاستطلاع آراء العموم في المملكة",
+    "الموافقة على تنظيم معرض الكتاب في الرياض",
+    "تعديل النظام الانتخابي في العراق",
+    "لاجئون سوريون يرفضون العودة رغم مرور عامين على سقوط النظام",
+    "طلاب جامعة أم القرى يحصدون جائزة في مسابقة دولية",
+  ]) assert.doesNotMatch(assess(title).reason, /نظام أو لائحة/, title);
+  // Without a Saudi place or the gazette, an unattributed single report is not enough.
+  assert.equal(assess("ضوابط جديدة لتأجير العقارات", "", { latest_source_id: "sabq", outlets: 1 }).tier, "omit");
+});
