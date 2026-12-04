@@ -42,3 +42,19 @@ test("a different event attached to an important opening cannot borrow its weigh
   const quake = row(42, "زلزال بقوة 5.7 يهز تركيا", { latest_title: "زلزال بقوة 5.3 يضرب سواحل كوينزلاند الأسترالية" });
   assert.deepEqual(selectFeed([mix, quake], now), []);
 });
+
+test("a lead keeps its place when a vaguer follow-up becomes the latest report", () => {
+  const story = row(30, "مجلس الوزراء يقر قانون حماية البيانات", {
+    latest_title: "وزير يتحدث عن القانون", outlets: 2,
+    reports: [
+      { title: "مجلس الوزراء يقر قانون حماية البيانات", summary: "", source_id: "spa", outlets: 1 },
+      { title: "وزير يتحدث عن القانون", summary: "", source_id: "sabq", outlets: 2 },
+    ],
+  });
+  const [kept] = selectFeed([story], now);
+  assert.equal(kept?.id, 30);
+  assert.equal(kept.selection.tier, "lead");
+  assert.equal(kept.latest_title, "وزير يتحدث عن القانون");
+  assert.equal("reports" in kept, false);
+  assert.equal(selectFeed([{ ...story, reports: [story.reports[1]] }], now).length, 0);
+});
