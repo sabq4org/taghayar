@@ -21,9 +21,12 @@ struct StoryView: View {
                     Text("تعذّر فتح القصة").font(.plex(17, bold: true))
                     Button("حاول مرة أخرى") { Task { await load() } }.font(.plex(15, bold: true))
                 }
+                .frame(maxWidth: .infinity)
                 .padding(.top, 80)
             } else {
-                ProgressView().padding(.top, 80)
+                preview
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 24)
             }
         }
         .background(Theme.paper)
@@ -54,12 +57,54 @@ struct StoryView: View {
     }
 
     private func load() async {
+        if detail == nil { detail = model.storyCache[id] }
         do {
-            detail = try await API.story(id)
+            let fresh = try await API.story(id)
+            detail = fresh
+            model.storyCache[id] = fresh
             failed = false
         } catch {
             failed = detail == nil
         }
+    }
+
+    /// While the story loads: what the card already showed (title, latest development), so the
+    /// page opens at once instead of on a blank screen; the timeline follows.
+    @ViewBuilder private var preview: some View {
+        let card = model.feed?.stories.first { $0.id == id }
+        let title = card?.title ?? model.followedRows[id]?.title
+        VStack(alignment: .leading, spacing: 0) {
+            if let title {
+                Text("يتحرك الآن").font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.muted)
+                    .padding(.top, 4)
+                Text(title)
+                    .font(.plex(26, bold: true, relativeTo: .title))
+                    .foregroundStyle(Theme.ink)
+                    .padding(.top, 6).padding(.bottom, 14)
+                    .accessibilityAddTraits(.isHeader)
+                FollowHead(id: id, newest: card.map { $0.devsFetchedAt ?? $0.latest.fetchedAt }).padding(.bottom, 18)
+            }
+            if let card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("آخر ما ورد").font(.plex(13.5, bold: true, relativeTo: .footnote)).foregroundStyle(Theme.mint)
+                    Text(card.latest.title).font(.plex(20, relativeTo: .title3)).foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("آخر تطور \(Words.ago(card.latest.at)) / \(Words.outlets(card.outlets)) / \(Words.devs(card.developments))")
+                        .font(.plex(13, relativeTo: .footnote)).foregroundStyle(Theme.onGreenMuted)
+                        .padding(.top, 4)
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.green, in: RoundedRectangle(cornerRadius: 18))
+                .padding(.bottom, 26)
+            }
+            if title != nil {
+                Text("تسلسل القصة").font(.plex(22, bold: true, relativeTo: .title2)).foregroundStyle(Theme.ink)
+                    .padding(.bottom, 14)
+            }
+            ProgressView().frame(maxWidth: .infinity).padding(.top, title == nil ? 80 : 8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func newDevs(_ d: StoryDetail) -> [Development] {
