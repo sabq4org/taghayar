@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>نموذج: تنبيهات المتابعة | وش تغيّر؟</title>
+<link rel="stylesheet" href="../styles.css">
+<link rel="stylesheet" href="../public/feed.css">
+<style>
+  .mock-note { background: var(--ink); color: #fff; text-align: center; font-size: 13px; padding: 8px 16px; }
+  .intro { max-width: 760px; }
+  .stage { margin-top: 40px; }
+  .stage > h2 { font-size: 21px; margin: 0 0 6px; }
+  .stage > p.why { color: var(--muted); margin: 0 0 16px; max-width: 760px; }
+  .frame { background: var(--white); border: 1px solid var(--rule); border-radius: 12px; padding: 22px; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+  @media (max-width: 860px) { .pair { grid-template-columns: minmax(0, 1fr); } }
+
+  /* The question that appears right after «تابع القصة» */
+  .ask { margin-top: 16px; border: 1px solid var(--rule); border-inline-start: 4px solid var(--green); border-radius: 10px; padding: 16px 18px; background: #f3f7ec; }
+  .ask h3 { margin: 0 0 6px; font-size: 18px; }
+  .ask p { margin: 0 0 12px; color: var(--muted); font-size: 15px; line-height: 1.7; }
+  .ask .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .linkish { background: none; border: 0; color: var(--green); font: inherit; font-weight: 700; padding: 8px 4px; cursor: pointer; }
+  .fine { font-size: 13px; color: var(--muted); margin-top: 10px; }
+
+  .bell { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--green); font-weight: 700; }
+  .bell svg { width: 16px; height: 16px; }
+  .state { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .state .off { color: var(--muted); font-weight: 400; text-decoration: underline; }
+
+  /* Browser permission prompt, drawn roughly as Chrome shows it */
+  .chrome { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; direction: ltr; text-align: left; background: #fff; border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 16px 18px; max-width: 340px; font-size: 14px; color: #202124; }
+  .chrome b { display: block; margin-bottom: 4px; }
+  .chrome .acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  .chrome span.b { border: 1px solid #dadce0; border-radius: 6px; padding: 6px 14px; color: #1a73e8; }
+  .chrome span.b.main { background: #1a73e8; color: #fff; border-color: #1a73e8; }
+
+  /* Lock screen */
+  .phone { background: linear-gradient(180deg, #24443a, #10261f); border-radius: 30px; padding: 26px 14px 30px; max-width: 360px; margin-inline: auto; color: #fff; }
+  .phone .clock { text-align: center; font: 600 54px/1 system-ui, -apple-system, sans-serif; letter-spacing: -1px; margin: 4px 0 2px; }
+  .phone .date { text-align: center; font-size: 14px; opacity: .8; margin-bottom: 22px; }
+  .note { background: rgba(255,255,255,.86); color: #111; border-radius: 16px; padding: 11px 13px; margin-top: 8px; }
+  .note .app { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #555; margin-bottom: 3px; }
+  .note .app span { display: inline-flex; align-items: center; gap: 6px; }
+  .note .icon { width: 18px; height: 18px; border-radius: 5px; background: var(--green); display: inline-grid; place-items: center; }
+  .note .icon i { width: 9px; height: 9px; background: var(--mint); border-radius: 2px; display: block; }
+  .note b { display: block; font-size: 14px; line-height: 1.45; }
+  .note p { margin: 2px 0 0; font-size: 14px; line-height: 1.5; color: #222; }
+
+  /* Desktop banner */
+  .desk { background: #e9ece6; border-radius: 12px; padding: 18px; min-height: 100%; }
+  .banner { background: rgba(255,255,255,.95); border-radius: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.12); padding: 12px 14px; display: grid; grid-template-columns: 38px minmax(0,1fr); gap: 12px; max-width: 420px; margin-inline-start: auto; }
+  .banner .icon { width: 38px; height: 38px; border-radius: 9px; background: var(--green); display: grid; place-items: center; }
+  .banner .icon i { width: 16px; height: 16px; background: var(--mint); border-radius: 3px; display: block; }
+  .banner small { color: #666; font-size: 12px; }
+  .banner b { display: block; font-size: 14px; line-height: 1.45; margin-top: 2px; }
+  .banner p { margin: 2px 0 0; font-size: 14px; color: #333; line-height: 1.5; }
+
+  /* Following page */
+  .device { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--rule); padding-bottom: 14px; margin-bottom: 6px; }
+  .device b { font-size: 16px; }
+  .device span { color: var(--muted); font-size: 14px; }
+  .frow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--rule); }
+  .frow:last-child { border-bottom: 0; }
+  .frow a { color: var(--ink); font-weight: 700; line-height: 1.5; }
+  .frow .meta { color: var(--muted); font-size: 13px; margin-top: 3px; }
+  .frow .newtag { background: var(--mint); color: var(--dark); border-radius: 5px; font-size: 12px; padding: 1px 7px; margin-inline-start: 6px; font-weight: 700; }
+  .check { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; white-space: nowrap; }
+  .check input { width: 18px; height: 18px; accent-color: var(--green); }
+
+  .iphone ol { margin: 8px 0 0; padding-inline-start: 22px; line-height: 1.9; }
+  .rules { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+  .rules li { border-inline-start: 3px solid var(--mint); padding-inline-start: 12px; line-height: 1.7; }
+  .rules b { display: block; }
+  .rules span { color: var(--muted); font-size: 15px; }
+</style>
+</head>
+<body>
+<div class="mock-note">نموذج للمراجعة فقط. القصص من الموقع الحي صباح 4 ديسمبر، والتنبيهات مرسومة لتوضيح الشكل.</div>
+<header class="masthead"><div class="mast-inner">
+  <a class="brand" href="#"><span class="mark" aria-hidden="true"></span>وش تغيّر<span class="question">؟</span></a>
+  <nav class="m-nav" aria-label="التنقل الرئيسي">
+    <a href="#">يتحرك الآن</a>
+    <a href="#">نبض الإنفاق</a>
+    <a href="#" class="on">أتابعها<span class="count">1</span></a>
+  </nav>
+  <span class="edition">13 مصدرًا / تحديث كل 5 دقائق</span>
+</div></header>
+
+<main class="wrap" id="main">
+  <div class="intro">
+    <h1>تنبيهات المتابعة</h1>
+    <p class="lead">من يتابع قصة يصله تنبيه على جواله أو جهازه حين يضيف خبرٌ معلومةً جديدة. بلا حساب ولا بريد، والإيقاف بضغطة.</p>
+  </div>
+
+  <section class="stage">
+    <h2>بعد الضغط على «تابع القصة»</h2>
+    <p class="why">لا نطلب إذن التنبيهات عند فتح الموقع. نسأل مرة واحدة، بعد أن يختار القارئ متابعة قصة، ونشرح ما سيصله قبل أن يظهر سؤال المتصفح.</p>
+    <div class="frame">
+      <div class="story-head" style="margin:0">
+        <h1 style="font-size:28px">خادم الحرمين يعتمد مبادرة ولي العهد بإصدار جنيه عربي سعودي من الذهب البنفسجي</h1>
+        <div class="follow-head">
+          <button class="btn followed" type="button" aria-pressed="true">تتابعها</button>
+          <span>نعلّم لك الجديد في هذه القصة عند عودتك إلى الموقع.</span>
+        </div>
+      </div>
+      <div class="ask" role="region" aria-label="تفعيل التنبيهات">
+        <h3>نخبرك حين تتطور القصة؟</h3>
+        <p>تنبيه واحد عند كل تطور جديد، لا عند كل إعادة نشر للخبر نفسه. يمكنك إيقافه من «أتابعها» في أي وقت.</p>
+        <div class="actions">
+          <button class="btn primary" type="button">فعّل التنبيهات</button>
+          <button class="linkish" type="button">لا، أتابعها هنا فقط</button>
+        </div>
+        <div class="fine">بعد الضغط يطلب المتصفح إذنك.</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="stage">
+    <h2>سؤال المتصفح، ثم الحالة بعد الموافقة</h2>
+    <p class="why">نافذة الإذن يرسمها المتصفح نفسه ولا نتحكم في شكلها. بعد الموافقة يتحول السؤال إلى سطر صغير تحت الزر، وفيه رابط للإيقاف.</p>
+    <div class="pair">
+      <div class="frame" style="background:#eef0ec">
+        <div class="chrome" aria-label="مثال لنافذة إذن كروم">
+          <b>taghayar.com wants to</b>
+          Show notifications
+          <div class="acts"><span class="b">Block</span><span class="b main">Allow</span></div>
+        </div>
+      </div>
+      <div class="frame">
+        <div class="follow-head" style="margin:0">
+          <button class="btn followed" type="button" aria-pressed="true">تتابعها</button>
+          <div class="state">
+            <span class="bell"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v2.6L2 11v1h12v-1l-1.5-2.4V6A4.5 4.5 0 0 0 8 1.5Zm-1.8 11.5a1.8 1.8 0 0 0 3.6 0Z"/></svg>التنبيهات مفعّلة لهذه القصة</span>
+            <a class="off" href="#">إيقاف</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="stage">
+    <h2>شكل التنبيه</h2>
+    <p class="why">العنوان يذكّر بالقصة، والسطر الثاني هو الجديد ومن نشره. إذا وصلت عدة تطورات خلال نصف ساعة نجمعها في تنبيه واحد. الضغط على التنبيه يفتح القصة على الجديد مباشرة.</p>
+    <div class="pair">
+      <div class="phone" aria-label="مثال لشاشة قفل الجوال">
+        <div class="clock">7:24</div>
+        <div class="date">الخميس 4 ديسمبر</div>
+        <div class="note">
+          <div class="app"><span><span class="icon"><i></i></span>وش تغيّر؟</span><span>الآن</span></div>
+          <b>تطور في: الجنيه السعودي من الذهب البنفسجي</b>
+          <p>تفاصيل الجنيه بمبادرة محمد بن سلمان بذكرى التأسيس الـ300 / سي إن إن بالعربية</p>
+        </div>
+        <div class="note">
+          <div class="app"><span><span class="icon"><i></i></span>وش تغيّر؟</span><span>قبل 40 دقيقة</span></div>
+          <b>3 تطورات في: الدفاع السورية واستشهاد ضباط في تدريب مشترك</b>
+          <p>آخرها: الملك سلمان يعزي الشرع / الشرق الأوسط، ومصدران آخران</p>
+        </div>
+      </div>
+      <div class="desk" aria-label="مثال لتنبيه على سطح المكتب">
+        <div class="banner">
+          <span class="icon"><i></i></span>
+          <div>
+            <small>وش تغيّر؟ · الآن</small>
+            <b>تطور في: الجنيه السعودي من الذهب البنفسجي</b>
+            <p>تفاصيل الجنيه بمبادرة محمد بن سلمان بذكرى التأسيس الـ300 / سي إن إن بالعربية</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="stage">
+    <h2>صفحة «أتابعها»: التحكم في التنبيهات</h2>
+    <p class="why">كل قصة متابعة لها خانة تنبيه مستقلة، وفي الأعلى حالة الجهاز وإيقاف الكل.</p>
+    <div class="frame">
+      <div class="device">
+        <div><b>التنبيهات على هذا الجهاز: مفعّلة</b><br><span>تصلك لقصتين من ثلاث تتابعها</span></div>
+        <button class="btn secondary" type="button">إيقاف كل التنبيهات</button>
+      </div>
+      <div class="frow">
+        <div><a href="#">خادم الحرمين يعتمد مبادرة ولي العهد بإصدار جنيه عربي سعودي من الذهب البنفسجي</a><span class="newtag">جديد</span>
+          <div class="meta">3 مصادر / آخر تطور قبل ساعة</div></div>
+        <label class="check"><input type="checkbox" checked> نبّهني</label>
+      </div>
+      <div class="frow">
+        <div><a href="#">انقسام داخل الناتو.. بولندا تدفع لاعتراض الصواريخ الروسية فوق أوكرانيا</a>
+          <div class="meta">4 مصادر / آخر تطور قبل 3 ساعات</div></div>
+        <label class="check"><input type="checkbox" checked> نبّهني</label>
+      </div>
+      <div class="frow">
+        <div><a href="#">«تقرير»: أول غواصة كورية شمالية تعمل بالطاقة النووية دخلت المرحلة النهائية من البناء</a>
+          <div class="meta">مصدران / آخر تطور قبل 5 ساعات</div></div>
+        <label class="check"><input type="checkbox"> نبّهني</label>
+      </div>
+    </div>
+  </section>
+
+  <section class="stage">
+    <div class="pair">
+      <div>
+        <h2 style="font-size:21px;margin:0 0 6px">على الآيفون</h2>
+        <p class="why">سفاري لا يرسل تنبيهات لموقع مفتوح في المتصفح، فقط لموقع مضاف إلى الشاشة الرئيسية. يظهر هذا بدل زر التفعيل لمن يتصفح من آيفون.</p>
+        <div class="frame iphone">
+          <b>لتصلك التنبيهات على الآيفون</b>
+          <ol>
+            <li>اضغط زر المشاركة أسفل سفاري.</li>
+            <li>اختر «إضافة إلى الشاشة الرئيسية».</li>
+            <li>افتح «وش تغيّر؟» من الشاشة الرئيسية، ثم اضغط «فعّل التنبيهات».</li>
+          </ol>
+        </div>
+      </div>
+      <div>
+        <h2 style="font-size:21px;margin:0 0 6px">متى نرسل ومتى لا</h2>
+        <p class="why">القواعد التي تمنع التنبيهات من أن تصير إزعاجًا.</p>
+        <div class="frame">
+          <ul class="rules">
+            <li><b>التطور فقط</b><span>خبر يضيف كلمات أو أرقامًا جديدة. إعادة نشر الخبر نفسه لا تُرسل.</span></li>
+            <li><b>تنبيه واحد كل نصف ساعة للقصة</b><span>ما يصل خلالها يُجمع في تنبيه واحد.</span></li>
+            <li><b>هدوء ليلي من 12 إلى 7 صباحًا</b><span>بتوقيت الرياض. ما يصل في الليل يُجمع في تنبيه واحد صباحًا.</span></li>
+            <li><b>تنتهي تلقائيًا</b><span>إذا مرّت 7 أيام بلا تطور في القصة نوقف تنبيهاتها.</span></li>
+            <li><b>لا نعرف من أنت</b><span>نحفظ عنوان اشتراك مجهولًا يعطيه المتصفح، وأرقام القصص فقط. لا اسم ولا بريد ولا رقم جوال.</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>
