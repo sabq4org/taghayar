@@ -552,3 +552,126 @@ details.dup ul {
 .since .d {
   overflow-wrap: anywhere;
 }
+
+/* Follow alerts */
+.push-slot {
+  flex-basis: 100%;
+}
+.push-ask {
+  border: 1px solid var(--rule);
+  border-inline-start: 4px solid var(--green);
+  border-radius: 10px;
+  padding: 16px 18px;
+  background: #f3f7ec;
+  max-width: 760px;
+}
+.push-ask h3 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+.push-ask p {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.7;
+}
+.push-ask ol {
+  margin: 0;
+  padding-inline-start: 22px;
+  line-height: 1.9;
+}
+.push-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.linkish {
+  background: none;
+  border: 0;
+  color: var(--green);
+  font: inherit;
+  font-weight: 700;
+  padding: 8px 4px;
+  cursor: pointer;
+}
+.push-fine {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 10px;
+}
+.push-state {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.push-state .bell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--green);
+  font-weight: 700;
+}
+.push-state .bell svg {
+  width: 16px;
+  height: 16px;
+}
+.push-state.off .bell {
+  color: var(--muted);
+  font-weight: 400;
+}
+.push-state .linkish {
+  font-size: 14px;
+  padding: 4px 2px;
+  text-decoration: underline;
+}
+.push-device {
+  background: #fff;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: 16px 20px;
+  margin-bottom: 12px;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.push-device b {
+  display: block;
+  font-size: 16px;
+}
+.push-device span {
+  color: var(--muted);
+  font-size: 14px;
+}
+.push-device.ios {
+  display: block;
+}
+.row-side {
+  display: grid;
+  gap: 10px;
+  justify-items: end;
+}
+.alert-check {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.alert-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--green);
+}
+@media (max-width: 820px) {
+  .row-side {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+}

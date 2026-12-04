@@ -31,6 +31,72 @@
   }
   let follows = load();
 
+  // Follow alerts (Web Push). On only when the server publishes its key on <body>.
+  const PUSH_KEY = document.body.dataset.pushKey || "";
+  const ASKED = "taghayar.push.asked.v1";
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const pushReady = Boolean(PUSH_KEY) && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const needsHomeScreen = Boolean(PUSH_KEY) && isIOS && !standalone && !pushReady;
+  let alertIds = new Set(); // stories that alert on this device, as the server has them
+
+  const BELL = `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v2.6L2 11v1h12v-1l-1.5-2.4V6A4.5 4.5 0 0 0 8 1.5Zm-1.8 11.5a1.8 1.8 0 0 0 3.6 0Z"/></svg>`;
+  const IOS_STEPS = `<ol><li>اضغط زر المشاركة أسفل سفاري.</li><li>اختر «إضافة إلى الشاشة الرئيسية».</li><li>افتح «وش تغيّر؟» من الشاشة الرئيسية، ثم اضغط «فعّل التنبيهات».</li></ol>`;
+  const DENIED = "التنبيهات محظورة لهذا الموقع في إعدادات المتصفح. اسمح بها من الإعدادات ثم أعد تحميل الصفحة.";
+
+  function keyBytes(b64) {
+    const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+    const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  }
+  async function currentSub() {
+    if (!pushReady || Notification.permission !== "granted") return null;
+    try {
+      const reg = await navigator.serviceWorker.getRegistration("/");
+      return reg ? await reg.pushManager.getSubscription() : null;
+    } catch {
+      return null;
+    }
+  }
+  // Asks the browser; call only from a click.
+  async function subscribe() {
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") return null;
+    const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    await navigator.serviceWorker.ready;
+    return (
+      (await reg.pushManager.getSubscription()) ||
+      (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(PUSH_KEY) }))
+    );
+  }
+  async function pushApi(action, sub, storyId) {
+    const res = await fetch(`/api/push/${action}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ subscription: sub.toJSON(), storyId }),
+    });
+    if (!res.ok) throw new Error(`push ${action}: ${res.status}`);
+    return res.status === 200 ? res.json() : null;
+  }
+  async function loadAlertIds(sub) {
+    try {
+      const r = await pushApi("status", sub);
+      alertIds = new Set(r?.stories ?? []);
+    } catch {}
+  }
+  async function setAlert(id, on) {
+    const sub = await currentSub();
+    if (!sub) return false;
+    try {
+      await pushApi(on ? "follow" : "unfollow", sub, id);
+      if (on) alertIds.add(id);
+      else alertIds.delete(id);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function paintButton(btn) {
     const on = btn.dataset.follow in follows;
     btn.setAttribute("aria-pressed", String(on));
@@ -39,15 +105,105 @@
     btn.classList.toggle("secondary", !on);
   }
   document.querySelectorAll("[data-follow]").forEach(paintButton);
+  const head = document.querySelector("[data-story]");
+  const slot = document.querySelector("[data-push-slot]");
+
+  function showNote(text) {
+    if (!slot) return;
+    slot.hidden = false;
+    slot.innerHTML = `<div class="push-ask"><p>${esc(text)}</p></div>`;
+  }
+
+  // The line under «تتابعها» on a story page. `mode` "ask" shows whatever fits this device.
+  function paintSlot(mode, sub) {
+    if (!slot || !head) return;
+    const id = head.dataset.story;
+    let html = "";
+    if (mode === "ask" && id in follows && PUSH_KEY) {
+      let asked = null;
+      try {
+        asked = localStorage.getItem(ASKED);
+      } catch {}
+      if (sub) {
+        const on = alertIds.has(id);
+        html = `<div class="push-state${on ? "" : " off"}"><span class="bell">${BELL}${on ? "التنبيهات مفعّلة لهذه القصة" : "التنبيهات متوقفة لهذه القصة"}</span><button class="linkish" type="button" data-push-story="${esc(id)}" data-on="${on ? "0" : "1"}">${on ? "إيقاف" : "تشغيل"}</button></div>`;
+      } else if (needsHomeScreen && asked !== "no") {
+        html = `<div class="push-ask"><h3>لتصلك تنبيهات هذه القصة على الآيفون</h3>${IOS_STEPS}<div class="push-actions"><button class="linkish" type="button" data-push-later>لا، أتابعها هنا فقط</button></div></div>`;
+      } else if (pushReady && Notification.permission === "denied") {
+        html = "";
+      } else if (pushReady && asked !== "no") {
+        html = `<div class="push-ask" role="region" aria-label="تفعيل التنبيهات"><h3>نخبرك حين تتطور القصة؟</h3><p>تنبيه واحد عند كل تطور جديد، لا عند كل إعادة نشر للخبر نفسه. يمكنك إيقافه من «أتابعها» في أي وقت.</p><div class="push-actions"><button class="btn primary" type="button" data-push-enable>فعّل التنبيهات</button><button class="linkish" type="button" data-push-later>لا، أتابعها هنا فقط</button></div><div class="push-fine">بعد الضغط يطلب المتصفح إذنك.</div></div>`;
+      }
+    }
+    slot.innerHTML = html;
+    slot.hidden = !html;
+  }
 
   document.addEventListener("click", async (event) => {
     const btn = event.target.closest("[data-follow]");
     if (btn) {
       const id = btn.dataset.follow;
-      if (id in follows) delete follows[id];
-      else follows[id] = Number(btn.dataset.latest) || Date.now();
+      const on = !(id in follows);
+      if (on) follows[id] = Number(btn.dataset.latest) || Date.now();
+      else delete follows[id];
       save(follows);
       document.querySelectorAll(`[data-follow="${CSS.escape(id)}"]`).forEach(paintButton);
+      if (PUSH_KEY) {
+        // An enabled device alerts for every story followed on it; the question waits for the story page.
+        const sub = await currentSub();
+        if (sub) await setAlert(id, on);
+        if (head?.dataset.story === id) paintSlot(on ? "ask" : "none", sub);
+      }
+      refresh();
+      return;
+    }
+    if (event.target.closest("[data-push-enable]")) {
+      const btnEl = event.target.closest("[data-push-enable]");
+      btnEl.disabled = true;
+      try {
+        const sub = await subscribe();
+        if (!sub) {
+          if (Notification.permission === "denied") showNote(DENIED);
+          btnEl.disabled = false;
+          return;
+        }
+        // From the story page: this story. From «أتابعها»: every story followed here.
+        const ids = head ? [head.dataset.story] : Object.keys(follows);
+        for (const id of ids) await setAlert(id, true);
+        if (head) paintSlot("ask", sub);
+        refresh();
+      } catch {
+        btnEl.disabled = false;
+        showNote("تعذّر تفعيل التنبيهات. حاول مرة أخرى.");
+      }
+      return;
+    }
+    if (event.target.closest("[data-push-later]")) {
+      try {
+        localStorage.setItem(ASKED, "no");
+      } catch {}
+      paintSlot("none");
+      return;
+    }
+    const storyToggle = event.target.closest("[data-push-story]");
+    if (storyToggle) {
+      const id = storyToggle.dataset.pushStory;
+      const on = storyToggle.dataset.on === "1";
+      await setAlert(id, on);
+      paintSlot("ask", await currentSub());
+      return;
+    }
+    if (event.target.closest("[data-push-all-off]")) {
+      const sub = await currentSub();
+      if (sub) {
+        try {
+          await pushApi("unsubscribe", sub);
+        } catch {}
+        try {
+          await sub.unsubscribe();
+        } catch {}
+      }
+      alertIds = new Set();
       refresh();
       return;
     }
@@ -63,7 +219,6 @@
   });
 
   // Story page: mark developments newer than the last visit, then remember this visit.
-  const head = document.querySelector("[data-story]");
   if (head && head.dataset.story in follows) {
     const seen = follows[head.dataset.story];
     document.querySelectorAll("[data-dev-at]").forEach((el) => {
@@ -88,12 +243,54 @@
     } catch {}
   }
 
+  function storiesText(n) {
+    if (n === 1) return "قصة واحدة";
+    if (n === 2) return "قصتين";
+    if (n >= 3 && n <= 10) return `${nf.format(n)} قصص`;
+    return `${nf.format(n)} قصة`;
+  }
+  function paintDevice(sub, ids) {
+    const box = document.querySelector("[data-push-device]");
+    if (!box) return;
+    let html = "";
+    box.classList.remove("ios");
+    if (needsHomeScreen && ids.length) {
+      box.classList.add("ios");
+      html = `<b>لتصلك التنبيهات على الآيفون</b>${IOS_STEPS}`;
+    } else if (pushReady && ids.length) {
+      if (Notification.permission === "denied") {
+        html = `<div><b>التنبيهات على هذا الجهاز: محظورة</b><span>${esc(DENIED)}</span></div>`;
+      } else if (!sub) {
+        html = `<div><b>التنبيهات على هذا الجهاز: متوقفة</b><span>فعّلها لتصلك التطورات في القصص التي تتابعها.</span></div><button class="btn primary" type="button" data-push-enable>فعّل التنبيهات</button>`;
+      } else {
+        const on = ids.filter((id) => alertIds.has(id)).length;
+        const line = on === ids.length ? "تصلك تنبيهات كل القصص التي تتابعها" : on ? `تصلك تنبيهات ${nf.format(on)} من ${storiesText(ids.length)} تتابعها` : "لا تصلك تنبيهات أي قصة. اختر «نبّهني» تحت القصة.";
+        html = `<div><b>التنبيهات على هذا الجهاز: مفعّلة</b><span>${esc(line)}</span></div><button class="btn secondary" type="button" data-push-all-off>إيقاف كل التنبيهات</button>`;
+      }
+    }
+    box.innerHTML = html;
+    box.hidden = !html;
+  }
+
+  document.addEventListener("change", async (event) => {
+    const box = event.target.closest("[data-alert-check]");
+    if (!box) return;
+    box.disabled = true;
+    const ok = await setAlert(box.dataset.alertCheck, box.checked);
+    if (!ok) box.checked = !box.checked;
+    box.disabled = false;
+    paintDevice(await currentSub(), Object.keys(follows).slice(0, MAX_FOLLOWS));
+  });
+
   async function refresh() {
     const ids = Object.keys(follows).slice(0, MAX_FOLLOWS);
     const countEl = document.querySelector("[data-new-count]");
     const since = document.getElementById("since");
     const list = document.querySelector("[data-following-list]");
     const empty = document.querySelector("[data-following-empty]");
+    const sub = list ? await currentSub() : null;
+    if (list && sub) await loadAlertIds(sub);
+    paintDevice(sub, ids);
     if (!ids.length) {
       if (countEl) countEl.hidden = true;
       if (since) since.hidden = true;
@@ -128,10 +325,18 @@
 <div><h3><a href="/story/${esc(s.id)}">${esc(s.title)}</a></h3>${
             s.developments[0] ? `<div class="delta"><b>${s.fresh.length ? "الجديد:" : "آخر تطور:"}</b> ${esc(s.developments[0].title)}</div>` : ""
           }</div>
-<button class="btn followed follow" type="button" data-follow="${esc(s.id)}" data-latest="${esc(Math.max(0, ...s.developments.map((d) => Date.parse(d.fetchedAt))))}" aria-pressed="true">تتابعها</button></article>`,
+<div class="row-side"><button class="btn followed follow" type="button" data-follow="${esc(s.id)}" data-latest="${esc(Math.max(0, ...s.developments.map((d) => Date.parse(d.fetchedAt))))}" aria-pressed="true">تتابعها</button>${
+            sub ? `<label class="alert-check"><input type="checkbox" data-alert-check="${esc(s.id)}"${alertIds.has(String(s.id)) ? " checked" : ""}> نبّهني</label>` : ""
+          }</div></article>`,
         )
         .join("");
     }
+  }
+  if (head && PUSH_KEY && head.dataset.story in follows) {
+    currentSub().then(async (sub) => {
+      if (sub) await loadAlertIds(sub);
+      paintSlot("ask", sub);
+    });
   }
   refresh();
 })();

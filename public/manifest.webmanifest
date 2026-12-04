@@ -1,0 +1,16 @@
+{
+  "name": "وش تغيّر؟",
+  "short_name": "وش تغيّر؟",
+  "description": "القصص التي تتحرك الآن، والجديد فيها فقط.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f9faf6",
+  "theme_color": "#164e40",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

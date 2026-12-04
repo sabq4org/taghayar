@@ -1,0 +1,166 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { readFile } from "node:fs/promises";
+import { cleanSubscription, composeAlert, isQuiet, followStory, unfollowStory, followedStories, sendDue } from "../lib/push.js";
+import { createPool } from "../lib/db.js";
+import { createApp } from "../server.js";
+
+const KEY = "B" + "A".repeat(86); // 87 base64url chars, the length of a real p256dh key
+const AUTH = "c".repeat(22);
+const sub = (endpoint) => ({ endpoint, keys: { p256dh: KEY, auth: AUTH } });
+
+test("push: only known push services, over https, with sane keys", () => {
+  assert.ok(cleanSubscription(sub("https://fcm.googleapis.com/fcm/send/abc")));
+  assert.ok(cleanSubscription(sub("https://web.push.apple.com/QGv")));
+  assert.ok(cleanSubscription(sub("https://updates.push.services.mozilla.com/wpush/v2/x")));
+  assert.ok(cleanSubscription(sub("https://wns2-db5p.notify.windows.com/w/?token=1")));
+  for (const bad of [
+    "http://fcm.googleapis.com/fcm/send/abc",
+    "https://localhost/x",
+    "https://127.0.0.1/x",
+    "https://evil.example/fcm.googleapis.com",
+    "https://fcm.googleapis.com.evil.example/x",
+    "https://fcm.googleapis.com:8443/x",
+    "https://user@fcm.googleapis.com/x",
+  ]) {
+    assert.equal(cleanSubscription(sub(bad)), null, bad);
+  }
+  assert.equal(cleanSubscription({ endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: "short", auth: AUTH } }), null);
+  assert.equal(cleanSubscription({ endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: KEY, auth: "a b" } }), null);
+  assert.equal(cleanSubscription(null), null);
+});
+
+test("push: quiet hours are 00:00–07:00 Riyadh (UTC+3)", () => {
+  assert.equal(isQuiet(new Date("2026-12-03T20:59:00Z")), false); // 23:59
+  assert.equal(isQuiet(new Date("2026-12-03T21:00:00Z")), true); // 00:00
+  assert.equal(isQuiet(new Date("2026-12-04T03:59:00Z")), true); // 06:59
+  assert.equal(isQuiet(new Date("2026-12-04T04:00:00Z")), false); // 07:00
+});
+
+test("push: alert wording for one and several developments", () => {
+  const story = { id: 84, title: "خادم الحرمين يعتمد مبادرة ولي العهد بإصدار جنيه عربي سعودي من الذهب البنفسجي" };
+  const one = composeAlert(story, [{ title: "تفاصيل الجنيه الذهبي البنفسجي", source_name: "سي إن إن بالعربية" }]);
+  assert.equal(one.title, `تطور في: ${story.title}`);
+  assert.equal(one.body, "تفاصيل الجنيه الذهبي البنفسجي / سي إن إن بالعربية");
+  assert.equal(one.url, "/story/84");
+  assert.equal(one.tag, "story-84");
+  const three = composeAlert(story, [
+    { title: "أ", source_name: "عكاظ" },
+    { title: "ب", source_name: "الشرق الأوسط" },
+    { title: "ج", source_name: "سبق" },
+  ]);
+  assert.ok(three.title.startsWith("3 تطورات في: "));
+  assert.equal(three.body, "آخرها: ج / سبق، ومصدران آخران");
+  assert.ok(composeAlert({ id: 1, title: "x".repeat(300) }, [{ title: "y", source_name: "z" }]).title.length < 110);
+});
+
+const url = process.env.TEST_DATABASE_URL;
+
+test("push: follow, send, throttle, quiet hours, 410 and expiry", { skip: !url && "TEST_DATABASE_URL not set" }, async () => {
+  const db = createPool(url);
+  try {
+    await db.query("DROP TABLE IF EXISTS push_follows, push_subscriptions, pos_revisions, pos_values, pos_reports, story_reports, articles, stories, sources CASCADE");
+    await db.query(await readFile(new URL("../db/schema.sql", import.meta.url), "utf8"));
+    await db.query(await readFile(new URL("../db/schema_push.sql", import.meta.url), "utf8"));
+    await db.query(`INSERT INTO sources (id, name, feed_url, homepage) VALUES ('okaz', 'عكاظ', 'https://x/rss', 'https://x'), ('sabq', 'سبق', 'https://y/rss', 'https://y')`);
+    const t0 = new Date("2026-12-04T06:00:00Z"); // 09:00 Riyadh
+    const { rows } = await db.query(
+      `INSERT INTO stories (title, created_at, last_article_at, last_development_at) VALUES ('قصة الاختبار', $1, $1, $1) RETURNING id`,
+      [t0],
+    );
+    const storyId = String(rows[0].id);
+    let n = 0;
+    const addDev = async (at, source = "okaz", title = `تطور ${++n}`) => {
+      await db.query(
+        `INSERT INTO articles (source_id, guid, url, title, published_at, fetched_at, story_id, is_development)
+         VALUES ($1, $2, 'https://x/a', $3, $4, $4, $5, true)`,
+        [source, `g${n}-${source}`, title, at, storyId],
+      );
+      await db.query(`UPDATE stories SET last_development_at = greatest(last_development_at, $2) WHERE id = $1`, [storyId, at]);
+    };
+    await addDev(t0); // exists before the follow: must never alert
+
+    const a = cleanSubscription(sub("https://fcm.googleapis.com/fcm/send/device-a"));
+    assert.equal(await followStory(db, a, storyId), true);
+    assert.equal(await followStory(db, a, "999999"), false, "unknown story");
+    assert.deepEqual(await followedStories(db, a), [storyId]);
+
+    const sent = [];
+    const send = async (s, payload) => sent.push({ endpoint: s.endpoint, ...JSON.parse(payload) });
+    const at = (min) => new Date(t0.getTime() + min * 60_000);
+
+    assert.equal((await sendDue(db, { now: at(5), send })).sent, 0, "nothing new yet");
+    await addDev(at(6));
+    assert.equal((await sendDue(db, { now: at(10), send })).sent, 1);
+    assert.equal(sent[0].title, "تطور في: قصة الاختبار");
+    assert.equal(sent[0].body, "تطور 2 / عكاظ");
+
+    // Within 30 minutes: held, then grouped into one alert.
+    await addDev(at(15));
+    await addDev(at(20), "sabq");
+    assert.equal((await sendDue(db, { now: at(25), send })).sent, 0, "throttled");
+    assert.equal((await sendDue(db, { now: at(41), send })).sent, 1);
+    assert.equal(sent[1].title, "تطوران في: قصة الاختبار");
+    assert.equal(sent[1].body, "آخرها: تطور 4 / سبق، ومصدر آخر");
+
+    // Quiet hours: held until 07:00 Riyadh.
+    const night = new Date("2026-12-04T22:00:00Z"); // 01:00 Riyadh
+    await addDev(night);
+    assert.equal((await sendDue(db, { now: new Date("2026-12-04T22:30:00Z"), send })).quiet, true);
+    assert.equal((await sendDue(db, { now: new Date("2026-12-05T04:00:00Z"), send })).sent, 1, "morning alert");
+
+    // A second device that the push service says is gone is removed.
+    const b = cleanSubscription(sub("https://fcm.googleapis.com/fcm/send/device-b"));
+    await followStory(db, b, storyId);
+    await addDev(new Date("2026-12-05T05:00:00Z"));
+    const failing = async (s, payload) => {
+      if (s.endpoint.endsWith("device-b")) throw Object.assign(new Error("gone"), { statusCode: 410 });
+      return send(s, payload);
+    };
+    const r = await sendDue(db, { now: new Date("2026-12-05T05:01:00Z"), send: failing });
+    assert.equal(r.sent, 1);
+    assert.equal(r.removed, 1);
+    assert.deepEqual(await followedStories(db, b), []);
+
+    // Unfollow, then expiry after 7 days without a development.
+    await unfollowStory(db, a, storyId);
+    assert.deepEqual(await followedStories(db, a), []);
+    await followStory(db, a, storyId);
+    const late = await sendDue(db, { now: new Date("2026-12-13T09:00:00Z"), send });
+    assert.equal(late.expired, 1);
+    assert.deepEqual(await followedStories(db, a), []);
+
+    // Routes: hidden until enabled, strict about input, and the worker is served.
+    const on = http.createServer(createApp({ db, push: true }));
+    const off = http.createServer(createApp({ db, push: false }));
+    await Promise.all([new Promise((ok) => on.listen(0, ok)), new Promise((ok) => off.listen(0, ok))]);
+    try {
+      const base = `http://127.0.0.1:${on.address().port}`;
+      const post = (path, body, port = on.address().port) =>
+        fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const raw = sub("https://fcm.googleapis.com/fcm/send/device-a");
+      assert.equal((await post("/api/push/follow", { subscription: raw, storyId }, off.address().port)).status, 404);
+      assert.equal((await post("/api/push/follow", { subscription: sub("https://evil.example/x"), storyId })).status, 400);
+      assert.equal((await post("/api/push/follow", { subscription: raw, storyId: "1; drop" })).status, 400);
+      assert.equal((await post("/api/push/follow", { subscription: raw, storyId })).status, 204);
+      const status = await post("/api/push/status", { subscription: raw });
+      assert.deepEqual(await status.json(), { stories: [storyId] });
+      assert.equal((await post("/api/push/unsubscribe", { subscription: raw })).status, 204);
+      assert.deepEqual(await followedStories(db, a), []);
+      const big = await fetch(`${base}/api/push/status`, { method: "POST", headers: { "content-type": "application/json" }, body: "x".repeat(10_000) });
+      assert.equal(big.status, 400);
+      const worker = await fetch(`${base}/sw.js`);
+      assert.equal(worker.status, 200);
+      assert.match(worker.headers.get("content-type"), /javascript/);
+      assert.equal(worker.headers.get("cache-control"), "no-cache");
+      assert.equal((await fetch(`${base}/manifest.webmanifest`)).status, 200);
+      assert.equal((await post("/api/nothing", {})).status, 405);
+    } finally {
+      on.close();
+      off.close();
+    }
+  } finally {
+    await db.end();
+  }
+});

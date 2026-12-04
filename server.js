@@ -3,6 +3,8 @@
 //   PORT                    default 8080
 //   BASE_URL                canonical origin, default https://taghayar.com
 //   COLLECT_EVERY_MINUTES   collector interval, default 5; 0 turns it off
+//   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
+//                           follow alerts (Web Push); off until set and db/schema_push.sql is applied
 // Until the database answers and db/schema.sql has been applied, the server keeps
 // serving the original static demo, so deploying this never takes the site down.
 import http from "node:http";
@@ -12,9 +14,10 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createPool, movingNow, storyWithArticles, developmentsFor, addReport, sourceCount, upsertSources } from "./lib/db.js";
 import { collectOnce } from "./lib/collector.js";
-import { movingPage, storyPage, followingPage, messagePage, setAssetVersion, setSpendingEnabled } from "./lib/views.js";
+import { movingPage, storyPage, followingPage, messagePage, setAssetVersion, setSpendingEnabled, setPushKey } from "./lib/views.js";
 import { posTablesReady, loadSpending } from "./lib/pos-db.js";
 import { spendingPage, cityPage } from "./lib/pos-views.js";
+import { cleanSubscription, followStory, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -24,9 +27,17 @@ const STATIC = new Map([
   ["/static/app.js", ["public/app.js", "text/javascript; charset=utf-8"]],
   ["/static/favicon.svg", ["public/favicon.svg", "image/svg+xml"]],
   ["/static/spending.css", ["public/spending.css", "text/css; charset=utf-8"]],
+  ["/static/icon-192.png", ["public/icon-192.png", "image/png"]],
+  ["/static/icon-512.png", ["public/icon-512.png", "image/png"]],
+  ["/static/apple-touch-icon.png", ["public/apple-touch-icon.png", "image/png"]],
+  ["/manifest.webmanifest", ["public/manifest.webmanifest", "application/manifest+json; charset=utf-8"]],
   ["/assets/plex-regular.ttf", ["assets/plex-regular.ttf", "font/ttf"]],
   ["/assets/plex-bold.ttf", ["assets/plex-bold.ttf", "font/ttf"]],
 ]);
+
+// The service worker must sit at the root so its scope covers every page, and must not
+// be cached long, or a fix would take a day to reach readers.
+const WORKER = ["public/sw.js", "text/javascript; charset=utf-8"];
 
 // The original static demo, served only while no database is ready.
 const DEMO = new Map([
@@ -76,6 +87,24 @@ export async function assetVersion() {
   return hash.digest("hex").slice(0, 10);
 }
 
+// Small JSON bodies only.
+async function readJson(req, limit = 4096) {
+  if (!/^application\/json\b/i.test(String(req.headers["content-type"] || ""))) return null;
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) return null;
+    chunks.push(chunk);
+  }
+  try {
+    const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return value && typeof value === "object" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 // Railway's proxy appends the client address, so the last entry is the one it added.
 export function clientIp(req) {
   const real = req.headers["x-real-ip"];
@@ -85,8 +114,10 @@ export function clientIp(req) {
 }
 
 // `db` may be a pool or a function returning the pool once the schema is ready.
-export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false }) {
+export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false }) {
   const allowReport = rateLimiter(10, 60_000);
+  const allowPush = rateLimiter(60, 60_000);
+  const pushOn = typeof push === "function" ? push : () => push;
   const getDb = typeof db === "function" ? db : () => db;
   const spendingOn = typeof spending === "function" ? spending : () => spending;
 
@@ -101,6 +132,10 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         const [file, type] = STATIC.get(p);
         const body = await readFile(path.join(ROOT, file));
         return send(res, 200, body, type, { "cache-control": "public, max-age=3600" });
+      }
+      if (isRead && p === "/sw.js") {
+        const body = await readFile(path.join(ROOT, WORKER[0]));
+        return send(res, 200, body, WORKER[1], { "cache-control": "no-cache" });
       }
       if (isRead && p === "/healthz") return send(res, 200, "ok", "text/plain; charset=utf-8");
       if (isRead && p === "/robots.txt") {
@@ -157,7 +192,31 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         const ok = await addReport(db, reportMatch[1]);
         return send(res, ok ? 204 : 404, "", "text/plain");
       }
-      if (!isRead && !reportMatch) return send(res, 405, "", "text/plain", { allow: "GET, HEAD" });
+      const pushMatch = p.match(/^\/api\/push\/(follow|unfollow|unsubscribe|status)$/);
+      if (req.method === "POST" && pushMatch) {
+        if (!pushOn()) return send(res, 404, "", "text/plain");
+        if (!allowPush(clientIp(req))) return send(res, 429, "", "text/plain");
+        const body = await readJson(req);
+        const sub = cleanSubscription(body?.subscription);
+        if (!sub) return send(res, 400, "", "text/plain");
+        const action = pushMatch[1];
+        if (action === "unsubscribe") {
+          await removeSubscription(db, sub.endpoint);
+          return send(res, 204, "", "text/plain");
+        }
+        if (action === "status") {
+          return send(res, 200, JSON.stringify({ stories: await followedStories(db, sub) }), "application/json; charset=utf-8", { "cache-control": "no-store" });
+        }
+        const storyId = String(body.storyId ?? "");
+        if (!/^\d{1,15}$/.test(storyId)) return send(res, 400, "", "text/plain");
+        if (action === "follow") {
+          const ok = await followStory(db, sub, storyId);
+          return send(res, ok ? 204 : 404, "", "text/plain");
+        }
+        await unfollowStory(db, sub, storyId);
+        return send(res, 204, "", "text/plain");
+      }
+      if (!isRead && !reportMatch && !pushMatch) return send(res, 405, "", "text/plain", { allow: "GET, HEAD" });
       return send(res, 404, messagePage({ title: "لم نجد هذه الصفحة", text: "قد يكون الرابط غير صحيح." }));
     } catch (err) {
       console.error(JSON.stringify({ level: "error", path: p, message: err.message }));
@@ -181,8 +240,9 @@ async function main() {
   setAssetVersion(await assetVersion());
   const port = Number(process.env.PORT) || 8080;
   let spending = false; // true once db/schema_pos.sql has been applied
+  let pushSend = null; // set once db/schema_push.sql is applied and VAPID keys exist
   const server = http.createServer(
-    createApp({ db: () => live, spending: () => spending, baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
+    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
   );
   server.listen(port, () => console.log(`listening on ${port}`));
   if (!pool) {
@@ -198,6 +258,37 @@ async function main() {
     } catch (err) {
       console.error(JSON.stringify({ level: "error", event: "collect", message: err.message }));
     }
+    if (!pushSend) return;
+    try {
+      const r = await sendDue(pool, { send: pushSend });
+      if (r.sent || r.failed || r.removed || r.expired) console.log(JSON.stringify({ level: "info", event: "push", ...r }));
+    } catch (err) {
+      console.error(JSON.stringify({ level: "error", event: "push", message: err.message }));
+    }
+  };
+  // Follow alerts: on once their tables exist and the VAPID keys are set.
+  const watchPush = () => {
+    const check = async () => {
+      try {
+        const sender = await webPushSender();
+        if (!sender) return true; // no keys: nothing to wait for
+        if (!(await pushTablesReady(pool))) return false;
+        pushSend = sender;
+        setPushKey(process.env.VAPID_PUBLIC_KEY);
+        console.log("push tables ready: follow alerts enabled");
+        return true;
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event: "push-check", message: err.message }));
+        return false;
+      }
+    };
+    check().then((ok) => {
+      if (ok) return;
+      const timer = setInterval(async () => {
+        if (await check()) clearInterval(timer);
+      }, 300_000);
+      timer.unref();
+    });
   };
   // «نبض الإنفاق»: enabled once its tables exist; SAMA publishes weekly, so checking
   // the listing every six hours is plenty.
@@ -252,6 +343,7 @@ async function main() {
         setInterval(collect, every * 60_000).unref();
       }
       watchSpending();
+      watchPush();
       return true;
     } catch (err) {
       console.error(JSON.stringify({ level: "error", event: "startup", message: err.message }));

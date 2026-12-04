@@ -12,6 +12,7 @@
   "dependencies": {
     "fast-xml-parser": "^5.12.1",
     "pdfjs-dist": "^6.5.438",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "web-push": "^3.6.7"
   }
 }
