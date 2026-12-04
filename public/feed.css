@@ -62,7 +62,7 @@
   margin: 0;
 }
 .since-head span {
-  color: #bfcec3;
+  color: #c5d6cc;
   font-size: 13px;
 }
 .since ul {
@@ -94,7 +94,7 @@
   font-weight: 700;
 }
 .since .d {
-  color: #d7e9ac;
+  color: #d7e8df;
   font-size: 14px;
 }
 
@@ -156,7 +156,7 @@
 }
 .bars i {
   width: 6px;
-  background: #c7dca0;
+  background: #c5d9cc;
   border-radius: 2px 2px 0 0;
 }
 .bars i.hot {
@@ -171,8 +171,8 @@
   color: var(--ink);
 }
 .delta {
-  background: #f1f6e6;
-  border-inline-start: 3px solid #8fb15a;
+  background: #e7f2ea;
+  border-inline-start: 3px solid var(--signal);
   border-radius: 0 8px 8px 0;
   padding: 8px 12px;
   font-size: 15px;
@@ -273,7 +273,7 @@
   padding: 22px 24px;
 }
 .now .label {
-  color: #d7e9ac;
+  color: #d7e8df;
   font-size: 13px;
   font-weight: 700;
 }
@@ -292,13 +292,13 @@
   margin: 6px 0 10px;
 }
 .now .when {
-  color: #bfcec3;
+  color: #c5d6cc;
   font-size: 13px;
 }
 .opening-card {
-  background: #eef3e8;
+  background: #e7f2ea;
   color: var(--ink);
-  border: 1px solid #d4dfca;
+  border: 1px solid #c9ddd0;
 }
 .opening-card .label,
 .opening-card .when,
@@ -321,33 +321,33 @@
   flex-wrap: wrap;
   gap: 6px 14px;
   font-size: 13px;
-  color: #d7e9ac;
+  color: #d7e8df;
 }
 .now .srcs b {
   color: #fff;
 }
 .now .srcs a,
 .now .dev-report a {
-  color: #e7f2c5;
+  color: #d7e8df;
 }
 .now .dev-report {
   margin-top: 10px;
 }
 .now .dev-report .linkish {
-  color: #e7f2c5;
+  color: #d7e8df;
 }
 .now .report-done {
-  color: #e7f2c5;
+  color: #d7e8df;
 }
 .now .report-error {
   color: #ffd5c9;
 }
 .now .dup {
   background: #ffffff16;
-  color: #e7f2c5;
+  color: #d7e8df;
 }
 .now .dup a {
-  color: #e7f2c5;
+  color: #d7e8df;
 }
 .day-heading {
   color: var(--muted);
@@ -491,7 +491,7 @@
   display: flex;
   height: 8px;
   border-radius: 4px;
-  background: #e7ecdf;
+  background: #e6e4dc;
   overflow: hidden;
 }
 .mix .bar i {
@@ -582,7 +582,7 @@
   margin: 8px auto 0;
 }
 .bars rect {
-  fill: #c7dca0;
+  fill: #c5d9cc;
 }
 .bars rect.hot {
   fill: var(--green);
@@ -592,7 +592,7 @@ svg.bar {
   height: 8px;
 }
 svg.bar .track {
-  fill: #e7ecdf;
+  fill: #e6e4dc;
 }
 svg.bar .fill {
   fill: var(--green);
@@ -673,7 +673,7 @@ details.dup ul {
   border-inline-start: 4px solid var(--green);
   border-radius: 10px;
   padding: 16px 18px;
-  background: #f3f7ec;
+  background: #e7f2ea;
   max-width: 760px;
 }
 .push-ask h3 {
@@ -952,8 +952,8 @@ details.dup ul {
   overflow-wrap: anywhere;
 }
 .ev.latest .ev-body {
-  background: #f1f6e6;
-  border-inline-start: 3px solid #8fb15a;
+  background: #e7f2ea;
+  border-inline-start: 3px solid var(--signal);
   border-radius: 0 8px 8px 0;
   padding: 12px 16px;
 }
@@ -1062,9 +1062,9 @@ details.dup ul {
 }
 .key-fact {
   display: inline-block;
-  background: #edf3e4;
+  background: #e7f2ea;
   color: var(--dark);
-  border: 1px solid #d5e2c3;
+  border: 1px solid #c9ddd0;
   border-radius: 6px;
   padding: 1px 8px;
   font-size: 12.5px;
@@ -1073,7 +1073,7 @@ details.dup ul {
 .delta-kind,
 .ev-kind {
   display: inline-block;
-  background: #e5efe0;
+  background: #e7f2ea;
   color: var(--dark);
   border-radius: 5px;
   padding: 1px 7px;
@@ -1087,9 +1087,9 @@ details.dup ul {
   min-width: 0;
 }
 .story-brief {
-  background: #fff;
-  border: 1px solid var(--rule);
-  border-inline-start: 4px solid var(--green);
+  background: var(--mint);
+  border: 1px solid #c9ddd0;
+  border-inline-start: 4px solid var(--signal);
   border-radius: 10px 2px 2px 10px;
   padding: 16px 20px;
   margin-bottom: 24px;
@@ -1122,16 +1122,16 @@ details.dup ul {
   gap: 14px;
   padding: 13px 18px;
   margin: 0 0 22px;
-  background: #f2f6ec;
-  border: 1px solid #d7e3c7;
+  background: #e7f2ea;
+  border: 1px solid #c9ddd0;
   border-radius: 10px;
   text-decoration: none;
   color: var(--dark);
   transition: background 140ms ease, border-color 140ms ease;
 }
 .today-strip:hover {
-  background: #eaf1e1;
-  border-color: #bfd3a7;
+  background: #e7f2ea;
+  border-color: #c9ddd0;
 }
 .today-strip-copy {
   display: flex;
@@ -1204,7 +1204,7 @@ details.dup ul {
 .brief-delta {
   margin: 0 0 8px;
   padding: 8px 12px;
-  background: #f6f8f2;
+  background: #e7f2ea;
   border-inline-start: 3px solid var(--green);
   border-radius: 6px 2px 2px 6px;
   font-size: 14px;

@@ -77,7 +77,7 @@ TEST_DATABASE_URL=postgres://.../taghayar_test npm test
 
 ## إصدار نسخة TestFlight
 
-1. ارفع رقم البناء `CURRENT_PROJECT_VERSION` في `ios/Taghayar.xcodeproj/project.pbxproj` (أربعة مواضع: الهدفان × Debug وRelease). آبل ترفض رقمًا مكررًا. آخر رقم مرفوع: **8** (4 ديسمبر 2026). الإصدار `MARKETING_VERSION` يبقى 1.0 حتى نسخة المتجر.
+1. ارفع رقم البناء `CURRENT_PROJECT_VERSION` في `ios/Taghayar.xcodeproj/project.pbxproj` (أربعة مواضع: الهدفان × Debug وRelease). آبل ترفض رقمًا مكررًا. آخر رقم مرفوع: **9** (4 ديسمبر 2026). الإصدار `MARKETING_VERSION` يبقى 1.0 حتى نسخة المتجر.
 2. ادمج التغيير إلى `main`، وابنِ من `main` نفسه حتى تطابق النسخة المرفوعة الشيفرة.
 3. البناء والرفع على جهاز Mac مسجّل فيه حساب الفريق في Xcode:
 
