@@ -8,6 +8,8 @@
 	<array>
 		<string>ar</string>
 	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>TaghayarBaseURL</key>
 	<string>$(TAGHAYAR_BASE_URL)</string>
 	<key>NSAppTransportSecurity</key>
