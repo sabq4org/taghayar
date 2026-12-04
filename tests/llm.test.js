@@ -140,3 +140,32 @@ test("llm: pages show the stored line, the section links, and the headline when 
   assert.equal(page.split('class="added"').length - 1, 0);
   assert.ok(page.includes('data-outlet="spa"'));
 });
+
+test("llm: the judge stores one verdict per story, renews it, and skips unusable answers", async () => {
+  const { judgeDue, verdictPrompt, JUDGE_SYSTEM } = await import("../lib/llm.js");
+  const inserts = [];
+  const pool = {
+    query: async (sql, args) => {
+      if (sql.includes("LEFT JOIN story_verdicts")) return { rows: [
+        { id: 7, title: "القوات اليمنية تنفذ 792 عملية", latest_id: 70, outlets: 2 },
+        { id: 8, title: "الاتحاد يتعادل مع الخليج", latest_id: 80, outlets: 2 },
+        { id: 9, title: "x", latest_id: 90, outlets: 1 },
+      ] };
+      if (sql.includes("LIMIT 6")) return { rows: [{ title: "أول", summary: "", source: "سبق" }, { title: "ثان", summary: "مقتطف", source: "عاجل" }] };
+      if (sql.includes("INSERT INTO story_verdicts")) return inserts.push(args), { rows: [] };
+      throw new Error(`unexpected query: ${sql.slice(0, 60)}`);
+    },
+  };
+  const reqs = [];
+  const answers = [{ tier: "lead", reason: "عملية عسكرية بأرقام" }, { tier: "omit", reason: "نتيجة مباراة" }, { tier: "maybe", reason: "" }];
+  const r = await judgeDue(pool, { call: async (req) => (reqs.push(req), answers.shift()) });
+  assert.deepEqual(r, { judged: 2, failed: 1 });
+  assert.deepEqual(inserts, [
+    [7, 70, "lead", "عملية عسكرية بأرقام", "claude-opus-5-5"],
+    [8, 80, "omit", "نتيجة مباراة", "claude-opus-5-5"],
+  ]);
+  assert.equal(reqs[0].system, JUDGE_SYSTEM);
+  assert.ok(reqs[0].prompt.includes("عدد المصادر التي غطتها: 2"));
+  assert.ok(reqs[0].prompt.indexOf("أول") < reqs[0].prompt.indexOf("ثان"));
+  assert.ok(verdictPrompt({ title: "t", outlets: 1, reports: [{ source: "s", title: "h", summary: "" }] }).includes("(s) h"));
+});

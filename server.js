@@ -8,6 +8,7 @@
 //   APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, APNS_KEY (.p8 text) or APNS_KEY_FILE (path)
 //                           follow alerts for the iOS app; off until set and db/schema_apns.sql is applied
 //   ANTHROPIC_API_KEY       «الجديد» lines and sections by Claude; off until set and db/schema_llm.sql is applied
+//   FEED_JUDGE              on: the main feed follows Claude's story verdicts (stored for comparison otherwise)
 //   METRICS_KEY             opens /internal/metrics?key=…; trial counters are on once db/schema_metrics.sql is applied
 // Until the database answers and db/schema.sql has been applied, the server keeps
 // serving the original static demo, so deploying this never takes the site down.
@@ -23,7 +24,7 @@ import { appSummary, esc, layout, movingPage, storyPage, archivePage, developmen
 import { posTablesReady, loadSpending } from "./lib/pos-db.js";
 import { spendingPage, cityPage, cityKeys } from "./lib/pos-views.js";
 import { cleanSubscription, followStory, followStories, unfollowStory, removeSubscription, followedStories, pushTablesReady, sendDue, webPushSender } from "./lib/push.js";
-import { llmCaller, llmTablesReady, enrichDue, enrichMoving, enrichStory, SECTIONS } from "./lib/llm.js";
+import { llmCaller, llmTablesReady, enrichDue, enrichMoving, enrichStory, SECTIONS, judgeDue, verdictsReady, verdictsFor } from "./lib/llm.js";
 import { cleanEvent, countEvent, metricsTablesReady, metricsReport, metricsPage } from "./lib/metrics.js";
 import { cleanToken, cleanAlertMode, followApns, followApnsMany, unfollowApns, removeApnsDevice, followedApns, apnsStatus, setApnsMode, apnsTablesReady, apnsDailyTablesReady, sendApnsDue, apnsSender } from "./lib/apns.js";
 import { sendApnsDigestDue } from "./lib/apns-digest.js";
@@ -244,7 +245,7 @@ export function clientIp(req) {
 }
 
 // `db` may be a pool or a function returning the pool once the schema is ready.
-export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false, apns = () => false, apnsDaily = () => false, metrics = () => false, metricsKey = "", llm = () => false, editorialKey = "" }) {
+export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => new Date(), spending = () => false, push = () => false, apns = () => false, apnsDaily = () => false, metrics = () => false, metricsKey = "", llm = () => false, judge = () => false, editorialKey = "" }) {
   const origin = String(baseUrl || "https://taghayar.com").replace(/\/+$/, "");
   const allowReport = rateLimiter(10, 60_000);
   const allowPush = rateLimiter(60, 60_000);
@@ -253,6 +254,8 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
   const pushOn = typeof push === "function" ? push : () => push;
   const metricsOn = typeof metrics === "function" ? metrics : () => metrics;
   const llmOn = typeof llm === "function" ? llm : () => llm;
+  const judgeOn = typeof judge === "function" ? judge : () => judge;
+  const feedOptions = () => (judgeOn() ? { verdicts: verdictsFor } : {});
   const allowEvent = rateLimiter(120, 60_000);
   const getDb = typeof db === "function" ? db : () => db;
   const spendingOn = typeof spending === "function" ? spending : () => spending;
@@ -332,7 +335,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
       const now = clock();
 
       if (isRead && p === "/") {
-        const [all, outlets] = await Promise.all([movingNow(db, now), sourceCount(db)]);
+        const [all, outlets] = await Promise.all([movingNow(db, now, undefined, feedOptions()), sourceCount(db)]);
         const section = url.searchParams.get("section") || "";
         if (section && (!llmOn() || !Object.hasOwn(SECTIONS, section))) {
           return send(res, 301, "", "text/plain; charset=utf-8", { location: "/" });
@@ -402,7 +405,7 @@ export function createApp({ db, baseUrl = "https://taghayar.com", clock = () => 
         return send(res, 200, JSON.stringify(rows), "application/json; charset=utf-8", { "cache-control": "no-store" });
       }
       if (isRead && p === "/api/app/now") {
-        const [stories, outlets] = await Promise.all([movingNow(db, now), sourceCount(db)]);
+        const [stories, outlets] = await Promise.all([movingNow(db, now, undefined, feedOptions()), sourceCount(db)]);
         if (llmOn()) await enrichMoving(db, stories);
         return send(res, 200, JSON.stringify(appNow(stories, outlets, llmOn() ? SECTIONS : null)), JSON_TYPE, { "cache-control": "no-store" });
       }
@@ -551,8 +554,12 @@ async function main() {
   let apnsDaily = false; // true once the daily-mode migration is applied
   let metricsOn = false; // true once db/schema_metrics.sql is applied
   let llmCall = null; // set once db/schema_llm.sql is applied and ANTHROPIC_API_KEY exists
+  // Claude judges every story once story_verdicts exists; the feed follows those verdicts
+  // only with FEED_JUDGE=on, so they can be compared with the rules before they decide.
+  let judging = false;
+  const feedJudged = () => judging && process.env.FEED_JUDGE === "on";
   const server = http.createServer(
-    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), apns: () => Boolean(apnsSend), apnsDaily: () => Boolean(apnsDaily), metrics: () => metricsOn, llm: () => Boolean(llmCall), metricsKey: process.env.METRICS_KEY || "", editorialKey: process.env.EDITORIAL_KEY || "", baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
+    createApp({ db: () => live, spending: () => spending, push: () => Boolean(pushSend), apns: () => Boolean(apnsSend), apnsDaily: () => Boolean(apnsDaily), metrics: () => metricsOn, llm: () => Boolean(llmCall), judge: feedJudged, metricsKey: process.env.METRICS_KEY || "", editorialKey: process.env.EDITORIAL_KEY || "", baseUrl: process.env.BASE_URL || "https://taghayar.com" }),
   );
   server.listen(port, () => console.log(`listening on ${port}`));
   if (!pool) {
@@ -596,6 +603,14 @@ async function main() {
         if (r.lines || r.sections || r.failed) console.log(JSON.stringify({ level: "info", event: "llm", ...r }));
       } catch (err) {
         console.error(JSON.stringify({ level: "error", event: "llm", message: err.message }));
+      }
+    }
+    if (llmCall && judging) {
+      try {
+        const r = await judgeDue(pool, { call: llmCall, limit: 30 });
+        if (r.judged || r.failed) console.log(JSON.stringify({ level: "info", event: "judge", ...r }));
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event: "judge", message: err.message }));
       }
     }
   };
@@ -707,6 +722,10 @@ async function main() {
           if (caller && ok) {
             llmCall = caller;
             console.log("llm tables ready: «الجديد» lines and sections enabled");
+            return verdictsReady(pool).then((ready) => {
+              judging = ready;
+              if (ready) console.log(`story verdicts ready: Claude judges the feed (${feedJudged() ? "deciding" : "shadow, FEED_JUDGE is not on"})`);
+            });
           }
         })
         .catch((err) => console.error(JSON.stringify({ level: "error", event: "llm-check", message: err.message })));

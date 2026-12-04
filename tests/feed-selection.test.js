@@ -42,3 +42,38 @@ test("a different event attached to an important opening cannot borrow its weigh
   const quake = row(42, "زلزال بقوة 5.7 يهز تركيا", { latest_title: "زلزال بقوة 5.3 يضرب سواحل كوينزلاند الأسترالية" });
   assert.deepEqual(selectFeed([mix, quake], now), []);
 });
+
+test("a lead keeps its place when a vaguer follow-up becomes the latest report", () => {
+  const story = row(30, "مجلس الوزراء يقر قانون حماية البيانات", {
+    latest_title: "وزير يتحدث عن القانون", outlets: 2,
+    reports: [
+      { title: "مجلس الوزراء يقر قانون حماية البيانات", summary: "", source_id: "spa", outlets: 1 },
+      { title: "وزير يتحدث عن القانون", summary: "", source_id: "sabq", outlets: 2 },
+    ],
+  });
+  const [kept] = selectFeed([story], now);
+  assert.equal(kept?.id, 30);
+  assert.equal(kept.selection.tier, "lead");
+  assert.equal(kept.latest_title, "وزير يتحدث عن القانون");
+  assert.equal("reports" in kept, false);
+  assert.equal(selectFeed([{ ...story, reports: [story.reports[1]] }], now).length, 0);
+});
+
+test("Claude's verdict decides the tier; the rules decide while a story awaits one", async () => {
+  const yemen = row(40, "القوات اليمنية تنفذ 792 عملية ضد الحوثيين وتحيّد 81 قيادياً", { outlets: 2 });
+  const match = row(41, "مجلس الوزراء يقر قانون حماية البيانات");
+  assert.equal(selectFeed([yemen], now).length, 0);
+  const verdicts = new Map([["40", { tier: "lead", reason: "عملية عسكرية بأرقام" }], ["41", { tier: "omit", reason: "x" }]]);
+  const picked = selectFeed([yemen, match], now, 12, verdicts);
+  assert.deepEqual(picked.map((s) => s.id), [40]);
+  assert.equal(picked[0].selection.reason, "عملية عسكرية بأرقام");
+  assert.deepEqual(selectFeed([match], now, 12, new Map()).map((s) => s.id), [41]);
+});
+
+test("an earlier lead does not carry a story over a latest report about another event", () => {
+  const mix = row(42, "اعتراض صاروخ في الرياض", { latest_title: "الذهب يتراجع مع ارتفاع سعر الدولار", reports: [
+    { title: "اعتراض صاروخ في الرياض", summary: "", source_id: "spa", outlets: 1 },
+    { title: "الذهب يتراجع مع ارتفاع سعر الدولار", summary: "", source_id: "spa", outlets: 1 },
+  ] });
+  assert.equal(selectFeed([mix], now).length, 0);
+});
