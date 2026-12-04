@@ -176,8 +176,13 @@ test("story page renders the latest development once and keeps every development
   ];
   const html = storyPage({ story: { id: 7, title: "قصة" }, articles, outlets: 2, now: at("2026-12-04T12:00:00Z"), baseUrl: "https://taghayar.com" });
   assert.equal((html.match(/id="dev-15"/g) || []).length, 1, "latest anchor appears once");
-  assert.match(html, /<section class="now latest-dev" id="dev-15"/);
-  assert.doesNotMatch(html, /<article class="dev" id="dev-15"/);
+  assert.match(html, /<article class="ev latest" id="dev-15"/);
+  // One sequence, newest first, closed by the first report.
+  const at15 = html.indexOf('id="dev-15"'), at13 = html.indexOf('id="dev-13"'), at11 = html.indexOf('id="dev-11"');
+  assert.ok(at15 < at13 && at13 < at11);
+  assert.match(html, /<article class="ev opening" id="dev-11"[^>]*data-opening="true"/);
+  assert.match(html, /ما أضافته المصادر/);
+  assert.match(html, /الجمعة/);
   assert.match(html, /id="dev-11"/);
   assert.match(html, /شارك هذا التطور/);
   assert.match(html, /أبلغ عن هذا التطور/);
@@ -198,7 +203,9 @@ test("the opening development is neutral until a real development exists", () =>
     now,
     baseUrl: "https://taghayar.com",
   });
-  assert.match(html, /class="now opening-card" id="dev-21"/);
+  assert.match(html, /<article class="ev opening" id="dev-21"/);
+  assert.match(html, /ما ورد حتى الآن/);
+  assert.match(html, /لم يرد تطور جديد بعد/);
   assert.match(html, /بداية القصة/);
   assert.doesNotMatch(html, /ما أضافه/);
   assert.doesNotMatch(html, /آخر تطور/);
@@ -388,4 +395,50 @@ test("a story with only its first report shows the lead, not a zero counter", ()
   assert.match(moved, /^<article class="row">/);
   assert.match(moved, /class="pulse"><strong>1<\/strong><span>تطور في آخر ساعتين/);
   assert.match(moved, /<b>الجديد:<\/b> إضافة من مصدر ثان/);
+});
+
+test("a story entry says what its report added and keeps what the client script reads", () => {
+  const at = (iso) => new Date(iso);
+  const now = at("2026-12-04T14:00:00Z");
+  const a = (id, extra) => ({ id, summary: "", url: `https://x.example/${id}`, is_development: true, source_id: "s" + id, source_name: "مصدر " + id, new_line: null, ...extra });
+  const articles = [
+    a(1, { title: "عنوان القصة", summary: "مقدمة الخبر الأول كما كتبها الناشر.", published_at: at("2026-12-04T13:04:00Z"), fetched_at: at("2026-12-04T13:05:00Z") }),
+    a(2, { title: "عنوان ثانٍ", new_line: "أضاف المصدر الثاني رقمًا.", published_at: at("2026-12-04T13:01:00Z"), fetched_at: at("2026-12-04T13:06:00Z") }),
+    a(3, { title: "عنوان ثالث", summary: "مقتطف الخبر الثالث.", new_line: "أضاف المصدر الثالث تاريخًا.", source_id: "s2", source_name: "مصدر 2", published_at: at("2026-12-04T13:08:00Z"), fetched_at: at("2026-12-04T13:09:00Z") }),
+    a(4, { title: "بلا رابط", url: "javascript:alert(1)", published_at: at("2026-12-04T13:02:00Z"), fetched_at: at("2026-12-04T13:07:00Z") }),
+  ].sort((x, y) => x.published_at - y.published_at);
+  const html = storyPage({ story: { id: 5, title: "عنوان القصة" }, articles, outlets: 17, now, baseUrl: "https://taghayar.com" });
+  const card = (id) => html.match(new RegExp(`<article class="ev[^"]*" id="dev-${id}"[\\s\\S]*?</article>`))[0];
+
+  // The first report is the earliest one received, shown by its lead; its headline is the page title already.
+  assert.match(card(1), /<b class="ev-label">بداية القصة<\/b>/);
+  assert.match(card(1), /<p class="ev-main">مقدمة الخبر الأول كما كتبها الناشر\.<\/p>/);
+  assert.match(card(1), /<b>مصدر 1<\/b> اقرأ لدى المصدر/);
+  // A later report is shown by what it added, with its own headline beside the source.
+  assert.match(card(2), /<p class="ev-main">أضاف المصدر الثاني رقمًا\.<\/p>/);
+  assert.match(card(2), /data-outlet="s2"><b>مصدر 2<\/b> عنوان ثانٍ/);
+  assert.doesNotMatch(card(2), /ev-label|ev-more/);
+  // The latest one is labelled and carries the publisher's excerpt as well.
+  assert.match(card(3), /<b class="ev-label">آخر ما ورد<\/b><time[^>]*>قبل 52 دقيقة \/ /);
+  assert.match(card(3), /<p class="ev-more">مقتطف الخبر الثالث\.<\/p>/);
+  // No line from Claude and an unsafe link: the headline alone, and the source without a link.
+  assert.match(card(4), /<p class="ev-main">بلا رابط<\/p>/);
+  assert.match(card(4), /<div class="ev-src"><b>مصدر 4<\/b><\/div>/);
+  assert.doesNotMatch(html, /javascript:/);
+
+  // Order: latest, then earlier additions newest first, then the first report.
+  const order = [...html.matchAll(/id="dev-(\d+)"/g)].map((m) => m[1]);
+  assert.deepEqual(order, ["3", "4", "2", "1"]);
+  // What public/app.js reads.
+  assert.match(html, /<div class="story-top" data-story="5" data-latest="\d+">/);
+  assert.match(html, /data-follow="5" data-latest="\d+" aria-pressed="false">تابع القصة/);
+  assert.match(html, /<div class="push-slot" data-push-slot hidden/);
+  assert.equal((html.match(/<span class="tag" hidden>منذ قراءتك<\/span>/g) || []).length, 4);
+  assert.match(card(1), /data-opening="true"/);
+  assert.match(card(2), /<div class="ev-tools"><a href="#dev-2" aria-label="شارك هذا التطور" data-share-dev data-share-text="[^"]+">مشاركة<\/a><span data-share-status role="status"><\/span><button class="linkish" type="button" aria-label="أبلغ عن هذا التطور" data-report="5" data-article="2">بلاغ<\/button><span class="report-done" data-report-done hidden/);
+  assert.match(card(1), /aria-label="شارك بداية القصة"/);
+  // Facts under the title, and sources as names with a count only above one.
+  assert.match(html, /<span class="facts">بدأت قبل 56 دقيقة \/ 3 مصادر \/ 3 تطورات<\/span>/);
+  assert.match(html, /<ul class="outlets-list"><li>مصدر 2 <span>خبران<\/span><\/li><li>مصدر 4<\/li><li>مصدر 1<\/li><\/ul>/);
+  assert.match(html, /<button class="linkish" type="button" data-report="5">أبلغ عن خبر في غير مكانه<\/button>\s*<div class="done" data-report-done/);
 });
