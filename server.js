@@ -551,14 +551,6 @@ async function main() {
     } catch (err) {
       console.error(JSON.stringify({ level: "error", event: "collect", message: err.message }));
     }
-    if (llmCall) {
-      try {
-        const r = await enrichDue(pool, { call: llmCall });
-        if (r.lines || r.sections || r.failed) console.log(JSON.stringify({ level: "info", event: "llm", ...r }));
-      } catch (err) {
-        console.error(JSON.stringify({ level: "error", event: "llm", message: err.message }));
-      }
-    }
     for (const [event, send, run] of [["push", pushSend, sendDue], ["apns", apnsSend, sendApnsDue]]) {
       if (!send) continue;
       try {
@@ -567,6 +559,15 @@ async function main() {
         if (metricsOn && r.sent) await countEvent(pool, { kind: "alert_sent", platform: event === "apns" ? "ios" : "web" }, { by: r.sent });
       } catch (err) {
         console.error(JSON.stringify({ level: "error", event, message: err.message }));
+      }
+    }
+    // Model lines and sections come after alerts, so a slow model never delays them.
+    if (llmCall) {
+      try {
+        const r = await enrichDue(pool, { call: llmCall });
+        if (r.lines || r.sections || r.failed) console.log(JSON.stringify({ level: "info", event: "llm", ...r }));
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", event: "llm", message: err.message }));
       }
     }
   };
