@@ -36,18 +36,21 @@ struct NowView: View {
                 if model.pendingNewCount > 0 {
                     Button {
                         withAnimation(.snappy) { model.showPendingFeed() }
-                        // A new story may sit under another section's chip: show every section.
-                        if let s = section, model.feed?.stories.contains(where: { model.freshStoryIds.contains($0.id) && $0.section != s }) == true {
+                        // A changed story may sit under another section's chip: show every section.
+                        let changed = model.freshStoryIds.union(model.updatedStoryIds)
+                        if let s = section, model.feed?.stories.contains(where: { changed.contains($0.id) && $0.section != s }) == true {
                             section = nil
                         }
-                        // Take the reader to the first new story, once the new cards are laid out.
-                        let target = model.feed?.stories.first { model.freshStoryIds.contains($0.id) }?.id
+                        // Changed stories now lead the list: take the reader to the first of them.
+                        let target = model.feed?.stories.first { changed.contains($0.id) }?.id
                         Task { @MainActor in
                             await Task.yield()
                             withAnimation(.snappy) { proxy.scrollTo(target ?? Self.top, anchor: .top) }
                         }
                     } label: {
-                        Label(Words.counted(model.pendingNewCount, ("قصة جديدة", "قصتان جديدتان", "قصص جديدة", "قصة جديدة")),
+                        Label(model.pendingOnlyNew
+                              ? Words.counted(model.pendingNewCount, ("قصة جديدة", "قصتان جديدتان", "قصص جديدة", "قصة جديدة"))
+                              : Words.counted(model.pendingNewCount, ("قصة فيها جديد", "قصتان فيهما جديد", "قصص فيها جديد", "قصة فيها جديد")),
                               systemImage: "arrow.up")
                             .font(.plex(14.5, bold: true, relativeTo: .subheadline))
                             .foregroundStyle(.white)
@@ -83,7 +86,9 @@ struct NowView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("يتحرك الآن").font(.plex(20, bold: true, relativeTo: .title3)).foregroundStyle(Theme.ink)
                 Spacer()
-                Text("الترتيب حسب عدد التطورات في آخر ساعتين")
+                Text(model.freshStoryIds.isEmpty && model.updatedStoryIds.isEmpty
+                     ? "الترتيب حسب عدد التطورات في آخر ساعتين"
+                     : "الجديد أولًا، ثم حسب عدد التطورات في آخر ساعتين")
                     .font(.plex(12.5, relativeTo: .caption)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.trailing)
             }
@@ -123,10 +128,12 @@ struct StoryCard: View {
 
     var body: some View {
         let moving = story.recentDevs > 0
-        let fresh = model.freshStoryIds.contains(story.id)
+        let mark: String? = model.freshStoryIds.contains(story.id) ? "قصة جديدة"
+            : model.updatedStoryIds.contains(story.id) ? "تطور جديد" : nil
+        let fresh = mark != nil
         CardBox {
-            if fresh {
-                Text("قصة جديدة")
+            if let mark {
+                Text(mark)
                     .font(.plex(12.5, bold: true, relativeTo: .caption))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10).padding(.vertical, 4)
